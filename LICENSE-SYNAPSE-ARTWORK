@@ -1,0 +1,18 @@
+Synapse artwork palette v1 — file-specific license grant
+Copyright (c) 2026 myrQrry (myrqyry)
+
+The copyright holder licenses artwork_palette_v1.h, originally introduced
+in Renderloom as include/synapse/artwork_palette_v1.h, under your choice of
+the GNU General Public License, version 2 only, or the GNU General Public
+License, version 3 only (GPL-2.0-only OR GPL-3.0-only).
+
+This grant covers the original header and its byte-identical copies:
+SHA-256: 17ed92dc82f6a72a499bc255513f852849fa51002681b3b956588fd989b067e4
+
+Recipients may select either license for this header in their own project.
+This grant does not change the license of other files in Renderloom,
+Beatprint, or any other repository. Subsequent contributions require
+compatible licensing from their respective copyright holders.
+
+License texts: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+               https://www.gnu.org/licenses/gpl-3.0.html
