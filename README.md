@@ -43,6 +43,10 @@ compatibility with existing scenes and integrations.
 
 [Native architecture](docs/ARCHITECTURE.md) · [Performance qualification and benchmark runner](docs/PERFORMANCE.md) · [Quick-start guide](docs/QUICKSTART.md) · [Engineering roadmap](docs/ENGINE-ROADMAP.md)
 
+### Continuous integration
+
+[Native OBS qualification](https://github.com/myrqyry/beatprint/actions/workflows/ci.yml) uses the pinned shared [obs-plugin-ci](https://github.com/myrqyry/obs-plugin-ci) engine. The Linux OBS 32.2.0 job requires all 43 named CTests, verifies the staged module and notices, and tests the archived module in isolated OBS. The job produces module-only test artifacts with corresponding source; the standalone Character Workshop is built but is not included in those CI artifacts. These are test packages, not published releases.
+
 ### Linux installation
 
 [Quick-start guide](docs/QUICKSTART.md) — setup, binding capture, character controls and automation troubleshooting. A staged, host-compatible Linux archive can be created with `scripts/package-obs-linux.sh build/obs build/packages` after building and testing. It includes a checksum, dependencies and compatibility notes; it is not a universal binary or a published release.

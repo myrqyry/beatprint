@@ -1,0 +1,31 @@
+name: Native OBS qualification
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    uses: myrqyry/obs-plugin-ci/.github/workflows/build.yml@52104c0f51e8c20f41475a10368cd5f61aed5fcc
+    with:
+      module: jkps-overlay
+      package-name: beatprint
+      profile: linux-obs32
+      driver: caller
+      engine-revision: 52104c0f51e8c20f41475a10368cd5f61aed5fcc
+      minimum-tests: 43
+      source-package: true
+      retry-safe-artifacts: true
+      retry-safe-engine-artifacts: true
+      required-paths: |
+        .github/scripts/ci-native.py
+        .github/scripts/test-ci-adapter.py
+        .github/scripts/ci-test-inventory.txt
+        LICENSE
+        LICENSE-JKPS-MIT
+        LICENSE-SYNAPSE-ARTWORK
