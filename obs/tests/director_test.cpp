@@ -29,6 +29,9 @@ int main(){
   check(!p.observe(play,"D",700,250,true),"manual wins");
   std::vector<DirectorRule> rules{{Activity::playing,-1,"generic"},{Activity::playing,1,"taiko"}};
   check(select_rule(rules,play)->scene=="taiko"&&select_rule(rules,{Activity::playing,3})->scene=="generic","specific rule precedence");
+  check(append_scene_rule(rules,Activity::playing,4,"groove")&&append_scene_rule(rules,Activity::watching,5,"diver replay"),"native ruleset rules accepted");
+  check(select_rule(rules,{Activity::playing,4})->scene=="groove"&&select_rule(rules,{Activity::watching,5})->scene=="diver replay","native rule identity is distinct");
+  check(!append_scene_rule(rules,Activity::playing,6,"invalid"),"unknown mode rejected");
   check(!select_rule(rules,{Activity::unknown,-1}),"no unknown rule");
   std::vector<DirectorRule> setup{{Activity::playing,-1,"existing"}};
   check(!append_scene_rule(setup,Activity::playing,-1,"replacement"),"quick setup preserves existing rules");

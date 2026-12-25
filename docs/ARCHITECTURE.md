@@ -14,7 +14,7 @@ with X11 and matching OBS 32/libobs/frontend API and Qt 6 SDKs.
 | Target | Purpose |
 | --- | --- |
 | `jkps-overlay` | OBS module registering Overlay, Linked HUD and Companion plus the scene director |
-| `jkps-telemetry` | Internal static library for local telemetry and beatmap art |
+| `jkps-telemetry` | Internal static library for local telemetry and beatmap art, including native AppBridge datagrams |
 | `jkps-workshop` | Standalone Qt character editor sharing the native renderer |
 | `jkps-*-test` | Unit and native integration tests |
 
@@ -1203,3 +1203,23 @@ immutable parent publication only when the visible display changes
 (including recency expiry). No separate device session, input queue,
 new timer, or calibration assumption. Encoder-only reports do
 not dirty the normal parent texture.
+
+### Native AppBridge ruleset transport
+
+`appbridge_telemetry.cpp` validates complete version-1 Unix datagrams and
+publishes immutable `TosuSnapshot` observations through the same worker and
+registry as the HTTP/WebSocket providers. The registry canonicalizes the
+AppBridge port to zero so sources, HUDs, Companions and the director share a
+single endpoint. The native payload retains session, sequence, source clock,
+sampled input mask, judgment count, health, beat/phase, audio feature values
+and flags while common score, combo, accuracy and misses map to shared fields.
+Replay is watching; pause is an explicit flag, not a fabricated break. Session
+identity drives reaction continuity, never artwork or practice identity.
+No producer-side latency or chart metadata is inferred.
+
+The owned socket is bound only in a private, absolute runtime directory,
+never unlinks an existing endpoint, and removes only its own inode on
+retirement. Receive polling is cancellable; invalid or duplicate packages
+cannot keep an old observation live. The active session expires after 1.5
+seconds of no accepted data, allowing another session to take over. Local
+tests exercise actual datagrams and the native linked HUD texture.

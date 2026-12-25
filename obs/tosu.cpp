@@ -2,6 +2,7 @@
 #include "local_http.hpp"
 #include <QCryptographicHash>
 #include "stream_companion.hpp"
+#include "appbridge_telemetry.hpp"
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
@@ -167,7 +168,7 @@ private:
     if(!next.full){latest.reset();compact.reset();status.phase=TelemetryPhase::Waiting;return;}
     ++status.accepted;consecutive=0;status.retry_ms=0;
     status.phase=next.full->transport==TelemetryTransport::Http?TelemetryPhase::Polling:TelemetryPhase::Streaming;
-    if(!latest)continuity=++telemetry_epoch;
+    if(!latest||(next.full->native&&(!latest->native||next.full->native->session!=latest->native->session)))continuity=++telemetry_epoch;
     next.full->continuity=continuity;next.compact->continuity=continuity;
     if(latest&&*latest==*next.full)++status.duplicates;
     else latest=std::move(next.full);
@@ -196,15 +197,16 @@ private:
       if(provider==TelemetryProvider::StreamCompanion||probe_socket){++status.attempts;status.phase=TelemetryPhase::Connecting;status.retry_ms=0;}
       else{++status.attempts;if(!latest)status.phase=TelemetryPhase::Connecting;status.retry_ms=0;}
       lock.unlock();
-      if(provider==TelemetryProvider::StreamCompanion){
+      if(provider!=TelemetryProvider::Tosu){
         try{
-          run_sc_session(port,include_map,
-            [&]{std::lock_guard guard(mutex);return stopping||g!=generation||!clients;},
-            [&](auto next){
+          auto cancelled=[&]{std::lock_guard guard(mutex);return stopping||g!=generation||!clients;};
+          auto publish=[&](auto next){
               auto publication=prepare_publication(std::move(next));
               std::lock_guard guard(mutex);
               if(g==generation&&clients&&!stopping)publish_locked(std::move(publication));
-            });
+          };
+          if(provider==TelemetryProvider::AppBridge)run_appbridge_session(cancelled,publish);
+          else run_sc_session(port,include_map,cancelled,publish);
         }catch(...){}
         lock.lock();if(g==generation&&clients&&!stopping){latest.reset();compact.reset();++status.failures;}
       }else{
@@ -303,13 +305,14 @@ TosuPoller::TosuPoller():impl(std::make_unique<Impl>()){}
 TosuPoller::~TosuPoller()=default;
 void TosuPoller::configure(bool enabled,int port,TelemetryProvider provider,bool include_map){
   std::lock_guard lock(impl->mutex);
+  if(provider==TelemetryProvider::AppBridge)port=0;
   if(enabled&&impl->session&&impl->port==port&&impl->provider==provider){
     impl->include_map=include_map;
     impl->session->upgrade(include_map);return;
   }
   if(impl->session){impl->session->unsubscribe();impl->session.reset();}
   impl->include_map=include_map;impl->port=port;impl->provider=provider;
-  if(enabled&&port>=1&&port<=65535){
+  if(enabled&&(provider==TelemetryProvider::AppBridge||(port>=1&&port<=65535))){
     // Preserve the no-throw configure contract at OBS callback boundaries.
     try{impl->session=telemetry_registry().acquire(provider,port,include_map);}catch(...){}
   }

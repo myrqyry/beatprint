@@ -644,6 +644,9 @@ int main(int argc,char** argv){
     auto* provider=obs_properties_get(cat_props,"telemetry_provider");
     auto* reaction_guide=obs_properties_get(cat_props,"reaction_link_guide");
     check(reactions&&provider&&reaction_guide,"native game reaction controls");
+    bool appbridge=false;for(size_t i=0;i<obs_property_list_item_count(provider);++i)
+      appbridge|=std::string(obs_property_list_item_string(provider,i))=="appbridge";
+    check(appbridge,"AppBridge selectable in real Companion properties");
     const char* reaction_options[]={"reaction_combo_step","reaction_duration","reaction_milestone","reaction_miss","reaction_slider","reaction_rest","reaction_results"};
     for(auto* key:reaction_options)check(obs_properties_get(cat_props,key)!=nullptr,"native reaction policy control registered");
     auto* reaction_defaults=obs_source_get_settings(cat);
@@ -653,6 +656,9 @@ int main(int argc,char** argv){
     obs_data_set_bool(reaction_settings,"companion_reactions",true);
     obs_property_modified(reactions,reaction_settings);
     check(obs_property_visible(provider)&&!obs_property_visible(reaction_guide),"independent reactions can select provider without artwork");
+    obs_data_set_string(reaction_settings,"telemetry_provider","appbridge");
+    obs_property_modified(provider,reaction_settings);
+    check(!obs_property_visible(obs_properties_get(cat_props,"tosu_port"))&&!obs_property_visible(obs_properties_get(cat_props,"sc_port")),"native Unix socket has no port control");
     for(auto* key:reaction_options)check(obs_property_visible(obs_properties_get(cat_props,key)),"reaction policy visible when enabled");
     obs_data_set_bool(reaction_settings,"companion_reactions",false);obs_property_modified(reactions,reaction_settings);
     for(auto* key:reaction_options)check(!obs_property_visible(obs_properties_get(cat_props,key)),"reaction policy hidden when disabled");

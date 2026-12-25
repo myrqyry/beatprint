@@ -30,6 +30,9 @@
 #include <vector>
 #include <cstring>
 #include <fstream>
+#include <filesystem>
+#include <sys/socket.h>
+#include <sys/un.h>
 using namespace std::chrono_literals;
 void check(bool ok,const char* message){if(!ok)throw std::runtime_error(message);}
 struct Frame {
@@ -906,6 +909,54 @@ void tosu_ws_fixture(){
   obs_wait_for_destroy_queue();
   std::cout<<"Native tosu WebSocket -> linked HUD, break reaction, HTTP fallback PASS\n";
 }
+
+void appbridge_fixture(){
+  char tmp[]="/tmp/jkps-native-obs-XXXXXX";check(mkdtemp(tmp)!=nullptr,"isolated native runtime");
+  struct Cleanup {std::filesystem::path path;~Cleanup(){std::error_code e;std::filesystem::remove_all(path,e);}} cleanup{tmp};
+  check(setenv("XDG_RUNTIME_DIR",tmp,1)==0,"native runtime configured");
+  auto* d=obs_data_create();
+  obs_data_set_bool(d,"publish_only",true);obs_data_set_bool(d,"tosu",true);obs_data_set_bool(d,"map_view",true);
+  obs_data_set_string(d,"telemetry_provider","appbridge");
+  obs_data_set_string(d,"keys","");obs_data_set_int(d,"active",0xff00ff00);
+  auto* parent=obs_source_create("jkps.key-overlay","Native rhythm parent",d,nullptr);
+  obs_data_release(d);check(parent,"native parent");
+  d=obs_data_create();obs_data_set_string(d,"hud_link",obs_source_get_uuid(parent));
+  obs_data_set_string(d,"hud_panel","game");obs_data_set_int(d,"hud_width",340);
+  auto* game=obs_source_create("jkps.linked-hud","Native rhythm HUD",d,nullptr);
+  obs_data_release(d);check(game,"native HUD");
+  d=obs_data_create();obs_data_set_string(d,"hud_link",obs_source_get_uuid(parent));
+  obs_data_set_string(d,"hud_panel","map");obs_data_set_int(d,"hud_width",340);
+  auto* rhythm=obs_source_create("jkps.linked-hud","Native rhythm features",d,nullptr);
+  obs_data_release(d);check(rhythm,"native feature HUD");
+  obs_source_inc_showing(game);obs_source_inc_showing(rhythm);obs_source_inc_showing(parent);
+  auto wait=[&](auto condition,const char* message){
+    for(int i=0;i<200;++i){if(condition())return;std::this_thread::sleep_for(20ms);}check(false,message);
+  };
+  auto path=cleanup.path/"appbridge-rhythm-v1.sock";
+  wait([&]{return std::filesystem::is_socket(path);},"native OBS owns the datagram socket");
+  int fd=socket(AF_UNIX,SOCK_DGRAM|SOCK_CLOEXEC,0);check(fd>=0,"native test sender");
+  sockaddr_un addr{};addr.sun_family=AF_UNIX;std::strcpy(addr.sun_path,path.c_str());
+  auto send=[&](int seq,int mask,const char* mode,const char* session){
+    std::string packet="{\"version\":1,\"sequence\":"+std::to_string(seq)+",\"source_ns\":"+std::to_string(seq*100)+
+      ",\"input_mask\":"+std::to_string(mask)+",\"mode\":\""+mode+"\",\"session\":\""+session+
+      R"(", "score":123456,"combo":23,"judged_count":25,"miss_count":2,"map_time_ms":42,"accuracy":0.96,"health":0.8,"beat":0.5,"phase":0.25,"energy":0.4,"bass":0.5,"mids":0.6,"highs":0.7,"onset":0.8,"replay":false,"paused":false,"fever":false,"kiai":true,"has_audio":true})";
+    check(sendto(fd,packet.data(),packet.size(),0,reinterpret_cast<sockaddr*>(&addr),sizeof(addr))==ssize_t(packet.size()),"native OBS datagram");
+  };
+  const auto active=[](const Frame& f,int x,int y){auto p=f.pixel(x,y);return p[1]>150&&p[1]>p[0]+60&&p[1]>p[2]+60;};
+  send(1,1,"groovecoaster","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+  wait([&]{auto f=frame(game);return f.w==340&&f.h>=100&&active(f,35,78)&&!active(f,250,78)&&active(f,120,47);},"native Groove Coaster health and primary input rendered");
+  wait([&]{auto f=frame(rhythm);return f.w==340&&f.h>=100&&active(f,35,26)&&active(f,25,65);},"native beat and energy features render in map HUD");
+  send(2,2,"groovecoaster","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+  wait([&]{auto f=frame(game);return !active(f,35,78)&&active(f,250,78);},"secondary input replaces primary without reconnect");
+  wait([&]{auto f=frame(game);return !active(f,250,78)&&!active(f,120,47);},"expired telemetry clears HUD");
+  send(1,128,"musicdiver","bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+  wait([&]{auto f=frame(game);return active(f,303,78)&&!active(f,35,78);},"native Music Diver eight-key mask rendered");
+  ::close(fd);
+  for(auto* source:{game,rhythm,parent}){obs_source_dec_showing(source);obs_source_release(source);}
+  obs_wait_for_destroy_queue();
+  wait([&]{return !std::filesystem::exists(path);},"native OBS socket released");
+  std::cout<<"Native AppBridge -> actual linked OBS HUD texture and stale clearing PASS\n";
+}
 void scaling_benchmark(const std::string& mode){
   check(std::getenv("JKPS_BENCH_ISOLATED")!=nullptr,"use isolated Xvfb benchmark runner");
   const bool linked=mode=="--bench-linked";
@@ -1030,7 +1081,7 @@ void scaling_benchmark(const std::string& mode){
 }
 int main(int argc,char** argv){
   try{
-    check(argc==3||(argc==4&&(std::string_view(argv[3]).starts_with("--bench-")||std::string(argv[3])=="--profile"||std::string(argv[3])=="--async-companion"||std::string(argv[3])=="--async-overlay"||std::string(argv[3])=="--profile-async-overlay"||std::string(argv[3])=="--shared-capture"||std::string(argv[3])=="--linked-hud"||std::string(argv[3])=="--tosu-ws"||std::string(argv[3])=="--probe-relative")),"module and data paths");
+    check(argc==3||(argc==4&&(std::string_view(argv[3]).starts_with("--bench-")||std::string(argv[3])=="--profile"||std::string(argv[3])=="--async-companion"||std::string(argv[3])=="--async-overlay"||std::string(argv[3])=="--profile-async-overlay"||std::string(argv[3])=="--shared-capture"||std::string(argv[3])=="--linked-hud"||std::string(argv[3])=="--tosu-ws"||std::string(argv[3])=="--appbridge"||std::string(argv[3])=="--probe-relative")),"module and data paths");
     XInitThreads();obs_set_nix_platform(OBS_NIX_PLATFORM_X11_EGL);
     check(obs_startup("en-US",nullptr,nullptr),"obs startup");
     obs_video_info v{};
@@ -1043,6 +1094,7 @@ int main(int argc,char** argv){
     if(argc==4){
       const std::string mode=argv[3];WorkerLog log;
       if(mode=="--tosu-ws"){tosu_ws_fixture();obs_shutdown();return 0;}
+      if(mode=="--appbridge"){appbridge_fixture();obs_shutdown();return 0;}
       if(mode=="--probe-relative"){relative_encoder_fixture();obs_shutdown();return 0;}
       if(mode.starts_with("--bench-")){
         if(mode=="--bench-companion-idle"){companion_idle_benchmark();obs_shutdown();return 0;}

@@ -34,7 +34,7 @@
 namespace jkps {
 namespace {
 constexpr auto config_key="jkps_scene_director_v1";
-constexpr auto modes=std::array{"Any mode","Standard","Taiko","Catch","Mania"};
+constexpr auto modes=std::array{"Any mode","Standard","Taiko","Catch","Mania","Groove Coaster","Music Diver"};
 struct Config{
   bool enabled=false,protect=true,observe_only=false;
   int delay=250,port=24050;
@@ -84,7 +84,7 @@ QByteArray encode(const Config& cfg){
       {"transition",q(r.transition)},{"duration",r.duration},{"visibility",actions}});
   }
   return QJsonDocument(QJsonObject{{"version",1},{"enabled",cfg.enabled},{"observeOnly",cfg.observe_only},{"protect",cfg.protect},{"delay",cfg.delay},
-    {"provider",cfg.provider==TelemetryProvider::Tosu?"tosu":"sc"},{"port",cfg.port},{"rules",rules}}).toJson(QJsonDocument::Compact);
+    {"provider",telemetry_provider_key(cfg.provider)},{"port",cfg.port},{"rules",rules}}).toJson(QJsonDocument::Compact);
 }
 Config decode(const char* raw){
   Config c; if(!raw||strlen(raw)>262144)return c;
@@ -92,13 +92,13 @@ Config decode(const char* raw){
   if(j.value("version").toInt()!=1)return c;
   c.enabled=j.value("enabled").toBool(false);c.observe_only=j.value("observeOnly").toBool(false);c.protect=j.value("protect").toBool(true);
   c.delay=std::clamp(j.value("delay").toInt(250),0,5000);
-  c.provider=j.value("provider").toString()=="sc"?TelemetryProvider::StreamCompanion:TelemetryProvider::Tosu;
+  c.provider=telemetry_provider(j.value("provider").toString().toStdString());
   c.port=std::clamp(j.value("port").toInt(c.provider==TelemetryProvider::Tosu?24050:20727),1,65535);
   auto rules=j.value("rules").toArray();
   if(rules.size()>64){c.enabled=false;return c;}
   for(auto value:rules){
     auto v=value.toObject();int state=v.value("state").toInt(0),mode=v.value("mode").toInt(-1);
-    if(state<1||state>int(Activity::multiplayer)||mode< -1||mode>3){c.enabled=false;continue;}
+    if(state<1||state>int(Activity::multiplayer)||mode< -1||mode>5){c.enabled=false;continue;}
     DirectorRule r; r.activity=Activity(state);r.mode=mode;r.scene=v.value("scene").toString().toStdString();
     r.switch_scene=v.value("switch").toBool(true);r.transition=v.value("transition").toString().toStdString();
     r.duration=std::clamp(v.value("duration").toInt(300),50,20000);
@@ -127,14 +127,16 @@ QString rule_error(const DirectorRule& r,const std::string& current,SourceRef& t
   if(!resolve_visibility(obs_scene_from_source(target.get()),r.visibility,items))return "Scene item missing or replaced";
   return {};
 }
-bool quick_setup(QWidget* parent,std::vector<DirectorRule>& rules,bool stream_companion){
+bool quick_setup(QWidget* parent,std::vector<DirectorRule>& rules,TelemetryProvider provider){
   QDialog dlg(parent);dlg.setWindowTitle("Quick scene setup");dlg.resize(440,270);
   auto* root=new QVBoxLayout(&dlg);auto* hint=new QLabel("Choose existing scenes. This only adds missing Any-mode rules to the draft. Review and Save before any automation can run.");
   hint->setWordWrap(true);root->addWidget(hint);
   auto* form=new QFormLayout;root->addLayout(form);FrontendList scenes(false);
   std::vector<std::pair<Activity,QComboBox*>> rows;
-  for(auto state:{Activity::menu,Activity::selection,Activity::playing,Activity::results}){
-    if(stream_companion&&state==Activity::selection)continue;
+  for(auto state:{Activity::menu,Activity::selection,Activity::playing,Activity::results,Activity::watching}){
+    if(provider==TelemetryProvider::AppBridge&&state!=Activity::playing&&state!=Activity::watching)continue;
+    if(provider!=TelemetryProvider::AppBridge&&state==Activity::watching)continue;
+    if(provider==TelemetryProvider::StreamCompanion&&state==Activity::selection)continue;
     auto* box=new QComboBox;scenes.fill(box,"Leave unchanged");
     for(const auto& rule:rules)if(rule.activity==state&&rule.mode==-1){
       pick(box,rule.scene);box->setEnabled(false);box->setToolTip("An existing rule is preserved.");break;
@@ -154,8 +156,8 @@ bool edit_rule(QWidget* parent,DirectorRule& r){
   auto* root=new QVBoxLayout(&dlg);auto* form=new QFormLayout;root->addLayout(form);
   auto* state=new QComboBox;for(int i=1;i<=int(Activity::multiplayer);++i)state->addItem(activity_name(Activity(i)),i);
   state->setCurrentIndex(std::max(0,int(r.activity)-1));form->addRow("Game state",state);
-  auto* mode=new QComboBox;for(int i=0;i<5;++i)mode->addItem(modes[i],i-1);
-  mode->setCurrentIndex(std::clamp(r.mode+1,0,4));form->addRow("Ruleset",mode);
+  auto* mode=new QComboBox;for(int i=0;i<int(modes.size());++i)mode->addItem(modes[i],i-1);
+  mode->setCurrentIndex(std::clamp(r.mode+1,0,int(modes.size())-1));form->addRow("Ruleset",mode);
   FrontendList scenes(false),transitions(true);
   auto* scene=new QComboBox;scenes.fill(scene,"Choose a scene");pick(scene,r.scene);form->addRow("Target scene",scene);
   auto* sw=new QCheckBox("Switch program scene");sw->setChecked(r.switch_scene);form->addRow(sw);
@@ -295,8 +297,8 @@ class Director{
     // Never nest owner dialogs inside the hub. Reopen the hub with fresh
     // status and menu discovery after the owner completes its own edit.
     while(ready&&!retired&&generation==collection_generation){
-      auto description=QString("%1 · localhost:%2\n%3").arg(
-        cfg.provider==TelemetryProvider::Tosu?"tosu":"StreamCompanion").arg(cfg.port).arg(status);
+      auto endpoint=cfg.provider==TelemetryProvider::AppBridge?QString("Local Unix socket"):QString("localhost:%1").arg(cfg.port);
+      auto description=QString("%1 · %2\n%3").arg(telemetry_provider_name(cfg.provider),endpoint,status);
       auto action=choose_rhythm_setup(window,menu,description,cfg.observe_only,cfg.enabled,setup_dialog);
       if(!action||!action->isEnabled()||!ready||retired||generation!=collection_generation)break;
       action->trigger();
@@ -313,9 +315,9 @@ class Director{
     auto* root=new QVBoxLayout(&dlg);auto* form=new QFormLayout;root->addLayout(form);
     auto* enabled=new QCheckBox("Enable automatic scene and source actions");enabled->setChecked(draft.enabled);form->addRow(enabled);
     auto* monitor=new QCheckBox("Monitor game-state events for other plugins (without scene switching)");monitor->setChecked(draft.observe_only);form->addRow(monitor);
-    auto* provider=new QComboBox;provider->addItems({"tosu","StreamCompanion"});provider->setCurrentIndex(draft.provider==TelemetryProvider::Tosu?0:1);form->addRow("Telemetry provider",provider);
-    auto* port=new QSpinBox;port->setRange(1,65535);port->setValue(draft.port);form->addRow("Localhost port",port);
-    QObject::connect(provider,&QComboBox::currentIndexChanged,&dlg,[&](int n){port->setValue(n?20727:24050);});
+    auto* provider=new QComboBox;provider->addItems({"tosu","StreamCompanion","AppBridge (custom rulesets)"});provider->setCurrentIndex(int(draft.provider));form->addRow("Telemetry provider",provider);
+    auto* port=new QSpinBox;port->setRange(1,65535);port->setValue(draft.port);form->addRow("Localhost port",port);port->setEnabled(draft.provider!=TelemetryProvider::AppBridge);
+    QObject::connect(provider,&QComboBox::currentIndexChanged,&dlg,[&](int n){port->setEnabled(n!=2);if(n!=2)port->setValue(n?20727:24050);});
     auto* delay=new QSpinBox;delay->setRange(0,5000);delay->setSuffix(" ms");delay->setValue(draft.delay);form->addRow("Stable state delay",delay);
     auto* protect=new QCheckBox("Respect manual scene changes until the next game state");protect->setChecked(draft.protect);form->addRow(protect);
     auto* label=new QLabel("Last status: "+status);label->setWordWrap(true);root->addWidget(label);
@@ -324,29 +326,31 @@ class Director{
     auto* detect=new QPushButton("Detect providers");detect->setObjectName("jkpsDetectProviders");
     probe_row->addWidget(probe);probe_row->addWidget(detect);probe_row->addStretch();root->addLayout(probe_row);
     auto* probe_status=new QLabel("Test localhost telemetry before enabling automation.");probe_status->setWordWrap(true);root->addWidget(probe_status);
-    TosuPoller tosu_probe,sc_probe;QTimer probe_timer;QElapsedTimer probe_clock;
-    bool try_tosu=false,try_sc=false,detecting=false;int tested_port=24050;
+    TosuPoller tosu_probe,sc_probe,native_probe;QTimer probe_timer;QElapsedTimer probe_clock;
+    bool try_tosu=false,try_sc=false,try_native=false,detecting=false;int tested_port=24050;
     auto stop_probe=[&]{
-      probe_timer.stop();tosu_probe.configure(false,24050);sc_probe.configure(false,20727,TelemetryProvider::StreamCompanion);
-      probe->setEnabled(true);detect->setEnabled(true);provider->setEnabled(true);port->setEnabled(true);
+      probe_timer.stop();tosu_probe.configure(false,24050);sc_probe.configure(false,20727,TelemetryProvider::StreamCompanion);native_probe.configure(false,0,TelemetryProvider::AppBridge);
+      probe->setEnabled(true);detect->setEnabled(true);provider->setEnabled(true);port->setEnabled(provider->currentIndex()!=2);
     };
     auto describe=[](const std::optional<TosuSnapshot>& snapshot){
       if(!snapshot)return QString("No usable response");
       auto c=snapshot->context;
-      return QString("%1 · %2").arg(activity_name(c.activity),c.mode>=0&&c.mode<=3?modes[c.mode+1]:"Unknown mode");
+      return QString("%1 · %2").arg(activity_name(c.activity),c.mode>=0&&c.mode<=5?modes[c.mode+1]:"Unknown mode");
     };
     QObject::connect(&probe_timer,&QTimer::timeout,&dlg,[&]{
       const auto a=try_tosu?tosu_probe.snapshot():std::optional<TosuSnapshot>{};
       const auto b=try_sc?sc_probe.snapshot():std::optional<TosuSnapshot>{};
-      const bool done=probe_clock.elapsed()>=3500||((!try_tosu||a)&&(!try_sc||b));
+      const auto n=try_native?native_probe.snapshot():std::optional<TosuSnapshot>{};
+      const bool done=probe_clock.elapsed()>=3500||((!try_tosu||a)&&(!try_sc||b)&&(!try_native||n));
       QStringList messages;
       if(try_tosu)messages<<"tosu: "+(a?describe(a):done?"No usable response":"Checking…");
       if(try_sc)messages<<"StreamCompanion: "+(b?describe(b):done?"No usable response":"Checking…");
+      if(try_native)messages<<"AppBridge: "+(n?describe(n):done?"No usable response (check sender and socket owner)":"Checking…");
       probe_status->setText(messages.join(" | "));
       if(done){
         // Only select a provider when exactly one standard endpoint replied.
-        if(detecting&&bool(a)!=bool(b)){
-          provider->setCurrentIndex(b?1:0);port->setValue(b?20727:24050);
+        if(detecting&&(int(bool(a))+int(bool(b))+int(bool(n))==1)){
+          provider->setCurrentIndex(n?2:b?1:0);if(!n)port->setValue(b?20727:24050);
           probe_status->setText(probe_status->text()+" · Selected for review");
         }
         stop_probe();
@@ -354,12 +358,13 @@ class Director{
     });
     auto begin_probe=[&](bool both){
       stop_probe();detecting=both;tested_port=port->value();
-      try_tosu=both||provider->currentIndex()==0;try_sc=both||provider->currentIndex()==1;
+      try_tosu=both||provider->currentIndex()==0;try_sc=both||provider->currentIndex()==1;try_native=both||provider->currentIndex()==2;
       probe->setEnabled(false);detect->setEnabled(false);provider->setEnabled(false);port->setEnabled(false);
       probe_status->setText("Checking local provider(s)… No automation will run.");
       try{
         if(try_tosu)tosu_probe.configure(true,both?24050:tested_port,TelemetryProvider::Tosu,false);
         if(try_sc)sc_probe.configure(true,both?20727:tested_port,TelemetryProvider::StreamCompanion,false);
+        if(try_native)native_probe.configure(true,0,TelemetryProvider::AppBridge,false);
         probe_clock.start();probe_timer.start(100);
       }catch(...){stop_probe();probe_status->setText("Unable to start connection test");}
     };
@@ -380,7 +385,7 @@ class Director{
     auto* quick=new QPushButton("Quick setup…");tools->insertWidget(0,quick);
     auto* dry=new QPushButton("Dry run…");tools->insertWidget(1,dry);
     QObject::connect(quick,&QPushButton::clicked,&dlg,[&]{
-      if(quick_setup(&dlg,draft.rules,provider->currentIndex()==1))refresh();
+      if(quick_setup(&dlg,draft.rules,TelemetryProvider(provider->currentIndex())))refresh();
     });
     QObject::connect(dry,&QPushButton::clicked,&dlg,[&]{
       const int row=list->currentRow();if(row<0||row>=int(draft.rules.size()))return;
@@ -418,7 +423,7 @@ class Director{
     QObject::connect(buttons,&QDialogButtonBox::accepted,&dlg,&QDialog::accept);QObject::connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);
     const auto accepted=dlg.exec()==QDialog::Accepted;stop_probe();
     if(accepted&&ready&&!retired&&generation==collection_generation){
-      draft.enabled=enabled->isChecked();draft.observe_only=monitor->isChecked();draft.provider=provider->currentIndex()?TelemetryProvider::StreamCompanion:TelemetryProvider::Tosu;
+      draft.enabled=enabled->isChecked();draft.observe_only=monitor->isChecked();draft.provider=TelemetryProvider(provider->currentIndex());
       draft.port=port->value();draft.delay=delay->value();draft.protect=protect->isChecked();
       cfg=std::move(draft);start_polling();obs_frontend_save();
     }

@@ -11,6 +11,7 @@ jkps-director
 jkps-skin
 jkps-tablet
 jkps-telemetry
+jkps-appbridge
 jkps-sc
 jkps-map
 jkps-artwork
@@ -37,6 +38,7 @@ jkps-async-companion
 jkps-async-overlay
 jkps-shared-capture
 jkps-linked-hud
+jkps-appbridge-obs
 jkps-sc-obs
 jkps-tosu-ws-obs
 jkps-rhythm-setup

@@ -118,8 +118,8 @@ struct Settings {
   int tablet_height=110;
   int tosu_port=24050,sc_port=20727;
   TelemetryProvider telemetry_provider=TelemetryProvider::Tosu;
-  int telemetry_port()const{return telemetry_provider==TelemetryProvider::StreamCompanion?sc_port:tosu_port;}
-  std::string telemetry_name()const{return telemetry_provider==TelemetryProvider::StreamCompanion?"StreamCompanion":"tosu";}
+  int telemetry_port()const{return telemetry_provider==TelemetryProvider::AppBridge?0:telemetry_provider==TelemetryProvider::StreamCompanion?sc_port:tosu_port;}
+  std::string telemetry_name()const{return telemetry_provider_name(telemetry_provider);}
   int rhythm_seconds=4,rhythm_row=14,reference_bpm=0,subdivision=2;
   AnalyticsPolicy analytics_policy;
   std::string style="solid",font="Sans",positions,animation="none";
@@ -611,11 +611,12 @@ void paint_tosu(cairo_t* c,RenderState& o){
   auto& data=o.telemetry;
   if(!data){
     text(c,"osu! · waiting for local "+s.telemetry_name(),4,top+12,o.w-8,15,o.theme.ink,true,s.font);
-    text(c,"127.0.0.1:"+std::to_string(s.telemetry_port()),4,top+40,o.w-8,12,o.theme.ink,false,s.font);
+    text(c,s.telemetry_provider==TelemetryProvider::AppBridge?"Waiting for ruleset sender / private socket":"127.0.0.1:"+std::to_string(s.telemetry_port()),4,top+40,o.w-8,12,o.theme.ink,false,s.font);
     return;
   }
   auto& t=*data;
-  auto heading=t.title.empty()?std::string("osu!"):t.title;
+  auto heading=t.native?std::string(t.context.mode==4?"Groove Coaster":"Music Diver"):t.title.empty()?std::string("osu!"):t.title;
+  if(t.native){if(t.native->replay)heading+=" · Replay";if(t.native->paused)heading+=" · Paused";}
   if(!t.artist.empty())heading=t.artist+" — "+heading;
   if(!t.mods.empty() && t.mods!="NM")heading+=" ["+t.mods+"]";
   if(t.bpm)heading+=" · "+std::to_string(int(std::lround(*t.bpm)))+" BPM";
@@ -625,6 +626,18 @@ void paint_tosu(cairo_t* c,RenderState& o){
     if(!value)return std::string("—");
     char buffer[40];std::snprintf(buffer,sizeof buffer,format,*value);return std::string(buffer);
   };
+  if(t.native){
+    const auto& n=*t.native;
+    text(c,fmt(t.combo,"%.0fx")+"   "+fmt(t.accuracy,"%.2f%%")+"   "+fmt(t.score,"%.0f"),4,top+22,o.w-8,13,o.theme.ink,true,s.font);
+    const double left=12,w=std::max(0,o.w-24);
+    rgba(c,o.theme.ink,.15);rounded(c,left,top+44,w,8,3);cairo_fill(c);
+    if(n.health>0){rgba(c,o.theme.active);rounded(c,left,top+44,w*n.health,8,3);cairo_fill(c);}
+    text(c,"HEALTH "+fmt(n.health*100,"%.0f%%")+" · MISS "+fmt(t.misses,"%.0f")+(n.fever?" · FEVER":"")+(n.kiai?" · KIAI":""),4,top+55,o.w-8,10,o.theme.ink,false,s.font);
+    const int keys=t.context.mode==4?2:8;const double cell=w/keys;
+    for(int i=0;i<keys;++i){rgba(c,(n.input_mask&(uint64_t(1)<<i))?o.theme.active:o.theme.ink,(n.input_mask&(uint64_t(1)<<i))?1.:.15);rounded(c,left+i*cell,top+74,std::max(0.,cell-3),12,3);cairo_fill(c);}
+    text(c,"ACTIVE INPUTS · "+std::to_string(n.judged_count)+" judged",4,top+91,o.w-8,10,o.theme.ink,false,s.font);
+    return;
+  }
   std::string metrics=fmt(t.combo,"%.0fx")+"   "+fmt(t.accuracy,"%.2f%%")+"   "+fmt(t.pp,"%.0f pp")+"   "+fmt(t.ur,"%.0f UR");
   text(c,metrics,4,top+22,o.w-8,13,o.theme.ink,true,s.font);
   double left=12,right=o.w-12,center=(left+right)/2,mid=top+65;
@@ -912,7 +925,7 @@ void paint_extra_hud(cairo_t* c,RenderState& o){
     const char* phase="Disabled";
     switch(h.phase){
       case TelemetryPhase::Connecting:phase="Connecting";break;
-      case TelemetryPhase::Streaming:phase="WebSocket · data received";break;
+      case TelemetryPhase::Streaming:phase=s.telemetry_provider==TelemetryProvider::AppBridge?"Unix socket · data received":"WebSocket · data received";break;
       case TelemetryPhase::Polling:phase="HTTP polling · data received";break;
       case TelemetryPhase::Waiting:phase="Waiting for data";break;
       default:break;
@@ -926,11 +939,13 @@ void paint_extra_hud(cairo_t* c,RenderState& o){
   if(!o.telemetry){line("Waiting for local "+s.telemetry_name(),16,14,true);return;}
   const auto& t=*o.telemetry;
   if(panel=="metadata"){
+    if(t.native){line(t.context.mode==4?"Groove Coaster":"Music Diver",1,16,true);line("Native ruleset · "+fmt(t.map_time_ms,"%.0f ms"),23);line("Beatmap metadata unavailable",45);return;}
     line(t.title.empty()?"Beatmap unavailable":t.title,1,16,true);
     line(t.artist.empty()?"Artist —":t.artist,23);
     line((t.difficulty.empty()?"Difficulty —":t.difficulty)+"  ·  "+(t.mapper.empty()?"Mapper —":t.mapper),45);
     line(fmt(t.stars,"%.2f stars")+"   ·   "+fmt(t.bpm,"%.0f BPM")+"   ·   "+fmt(t.map_combo,"%.0fx map combo"),68,12);
   }else if(panel=="judgments"){
+    if(t.native){line("Score "+fmt(t.score,"%.0f")+"  ·  "+fmt(t.combo,"%.0fx"),1,13,true);line(std::to_string(t.native->judged_count)+" judged  ·  "+fmt(t.misses,"%.0f")+" missed",29);line("Accuracy "+fmt(t.accuracy,"%.2f%%"),50);return;}
     line("Score "+fmt(t.score,"%.0f")+"   ·   Best "+fmt(t.best_combo,"%.0fx"),1,13,true);
     const std::optional<double> values[]={t.hit300,t.hit100,t.hit50,t.misses,t.geki,t.katu,t.slider_breaks,t.combo};
     const char* labels[]={"300","100","50","MISS","GEKI","KATU","SLIDER BREAK","COMBO"};
@@ -957,6 +972,27 @@ void paint_map(cairo_t* c,RenderState& o){
   auto& s=o.cfg;const auto top=o.key_area()+o.graph_area()+o.rhythm_area()+o.tosu_area();
   const double left=12,right=o.w-12,yt=top+21,yb=top+69;
   auto& data=o.telemetry;
+  if(s.telemetry_provider==TelemetryProvider::AppBridge){
+    text(c,"NATIVE RHYTHM · BEAT / AUDIO",4,top,o.w-8,12,o.theme.ink,true,s.font);
+    if(!data||!data->native){text(c,"Waiting for AppBridge",4,top+37,o.w-8,12,o.theme.ink,false,s.font);return;}
+    const auto& n=*data->native;const double width=std::max(0.,right-left),half=width/2;
+    auto bar=[&](double x,double y,double w,double v){
+      rgba(c,o.theme.ink,.15);rounded(c,x,y,w,9,3);cairo_fill(c);
+      if(v>0){rgba(c,o.theme.active);rounded(c,x,y,w*v,9,3);cairo_fill(c);}
+    };
+    bar(left,top+23,std::max(0.,half-4),n.beat);
+    bar(left+half,top+23,std::max(0.,half-4),n.phase);
+    text(c,"BEAT",left,top+35,half-4,10,o.theme.ink,false,s.font);
+    text(c,"PHASE",left+half,top+35,half-4,10,o.theme.ink,false,s.font);
+    if(n.has_audio){
+      const double values[]={n.energy,n.bass,n.mids,n.highs,n.onset};
+      const char* labels[]={"ENERGY","BASS","MIDS","HIGHS","ONSET"};
+      const double cell=width/5;
+      for(int i=0;i<5;++i){bar(left+i*cell,top+62,std::max(0.,cell-4),values[i]);text(c,labels[i],left+i*cell,top+76,cell-4,10,o.theme.ink,false,s.font);}
+    }else text(c,"Audio features unavailable",4,top+62,o.w-8,11,o.theme.ink,false,s.font);
+    text(c,n.kiai?"KIAI · sampled rule state":"Sampled ruleset features · not playback latency",4,top+100,o.w-8,10,o.theme.ink,false,s.font);
+    return;
+  }
   text(c,"BEATMAP · DIFFICULTY / TIMING",4,top,o.w-8,12,o.theme.ink,true,s.font);
   rgba(c,o.theme.ink,.08);rounded(c,left,yt,right-left,yb-yt,5);cairo_fill(c);
   if(!data){text(c,"Waiting for "+s.telemetry_name(),4,top+37,o.w-8,12,o.theme.ink,false,s.font);return;}
@@ -1216,7 +1252,7 @@ void paint_trail_fx(cairo_t* c,const Settings& s,const Key& key,size_t lane,
 ReactionSample reaction_sample(const std::shared_ptr<const TosuSnapshot>& snapshot){
   if(!snapshot)return {};
   const auto& s=*snapshot;
-  return {s.context.activity,s.art_key,s.continuity,s.map_time_ms,s.combo,s.misses,s.slider_breaks,s.in_break};
+  return {s.context.activity,s.native?s.native->session:s.art_key,s.continuity,s.map_time_ms,s.combo,s.misses,s.slider_breaks,s.in_break};
 }
 void update_reaction(Overlay& o,const ReactionSample& sample,jkps::Time now){
   auto next=o.reactions.observe(o.cfg.companion_reactions?sample:ReactionSample{},now,o.cfg.reaction_policy);
@@ -1696,7 +1732,7 @@ Settings read_settings(obs_data_t* d,bool companion){
   n.artwork_strength=integer("beatmap_artwork_strength",0,100);
   n.tosu=obs_data_get_bool(d,"tosu");n.tosu_port=integer("tosu_port",1,65535);
   n.sc_port=integer("sc_port",1,65535);
-  n.telemetry_provider=std::string(obs_data_get_string(d,"telemetry_provider"))=="sc"?TelemetryProvider::StreamCompanion:TelemetryProvider::Tosu;
+  n.telemetry_provider=jkps::telemetry_provider(obs_data_get_string(d,"telemetry_provider"));
   n.rhythm=obs_data_get_bool(d,"rhythm");n.rhythm_holds=obs_data_get_bool(d,"rhythm_holds");n.rhythm_seconds=integer("rhythm_seconds",2,12);
   n.rhythm_row=integer("rhythm_row",10,24);
   n.analytics_policy=analytics_preset(obs_data_get_string(d,"analytics_preset"),{
@@ -2043,7 +2079,7 @@ bool contextual_properties(obs_properties_t* p,obs_property_t*,obs_data_t* d){
     const bool artwork=independent&&flag("beatmap_artwork_palette");
     const bool telemetry=artwork||(independent&&flag("companion_reactions"));
     visible("beatmap_artwork_strength",artwork);visible("telemetry_provider",telemetry);
-    visible("tosu_port",telemetry&&str("telemetry_provider")!="sc");
+    visible("tosu_port",telemetry&&str("telemetry_provider")!="sc"&&str("telemetry_provider")!="appbridge");
     visible("sc_port",telemetry&&str("telemetry_provider")=="sc");
     return changed;
   }
@@ -2069,7 +2105,7 @@ bool contextual_properties(obs_properties_t* p,obs_property_t*,obs_data_t* d){
   visible("beatmap_artwork_strength",art);
   visible("beatmap_artwork_palette",!flag("beatmap_artwork_full_theme"));
   visible("telemetry_provider",telemetry);
-  visible("tosu_port",telemetry&&str("telemetry_provider")!="sc");
+  visible("tosu_port",telemetry&&str("telemetry_provider")!="sc"&&str("telemetry_provider")!="appbridge");
   visible("sc_port",telemetry&&str("telemetry_provider")=="sc");
   return changed;
 }
@@ -2879,14 +2915,15 @@ obs_properties_t* props(void* data){
   p=group(root,"game_group","Game integration and artwork");
   obs_properties_add_bool(p,"reaction_feed","Share game reactions with linked Companions");
   auto* tosu=obs_properties_add_bool(p,"tosu","Show osu! telemetry");
-  obs_property_set_long_description(tosu,"Optional read-only local API. Requires the selected telemetry provider running separately. Does not modify osu!.");
+  obs_property_set_long_description(tosu,"Read-only local telemetry. AppBridge listens directly for cooperative custom ruleset snapshots; tosu and StreamCompanion use their local services. Does not modify osu!.");
   auto* provider=obs_properties_add_list(p,"telemetry_provider","Telemetry provider",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
   obs_property_list_add_string(provider,"tosu (WebSocket v2 / HTTP fallback)","tosu");
   obs_property_list_add_string(provider,"StreamCompanion (WebSocket tokens)","sc");
+  obs_property_list_add_string(provider,"AppBridge (Groove Coaster / Music Diver)","appbridge");
   obs_properties_add_int(p,"tosu_port","tosu localhost port",1,65535,1);
   obs_properties_add_int(p,"sc_port","StreamCompanion localhost port",1,65535,1);
   auto* map_view=obs_properties_add_bool(p,"map_view","Show beatmap difficulty and timing");
-  obs_property_set_long_description(map_view,"Relative strain curve and playback cursor from the selected provider; StreamCompanion also supplies beat timing points. Uses reported chart time, not audio synchronization or local input judgments.");
+  obs_property_set_long_description(map_view,"Relative strain and playback cursor for tosu/StreamCompanion; AppBridge shows sampled beat, phase and audio features instead. Not audio synchronization or local input judgments.");
   auto* artwork_mode=obs_properties_add_list(p,"beatmap_artwork_mode","Beatmap artwork panel",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
   obs_property_list_add_string(artwork_mode,"Off","off");
   obs_property_list_add_string(artwork_mode,"Now playing card","card");
@@ -3118,7 +3155,7 @@ obs_properties_t* companion_props(void* data){
   obs_properties_add_bool(p,"beatmap_artwork_palette","Use artwork accent (independent)");
   obs_properties_add_int_slider(p,"beatmap_artwork_strength","Artwork accent strength",0,100,5);
   auto* provider=obs_properties_add_list(p,"telemetry_provider","Telemetry provider",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
-  obs_property_list_add_string(provider,"tosu","tosu");obs_property_list_add_string(provider,"StreamCompanion","sc");
+  obs_property_list_add_string(provider,"tosu","tosu");obs_property_list_add_string(provider,"StreamCompanion","sc");obs_property_list_add_string(provider,"AppBridge (custom rulesets)","appbridge");
   obs_properties_add_int(p,"tosu_port","tosu localhost port",1,65535,1);
   obs_properties_add_int(p,"sc_port","StreamCompanion localhost port",1,65535,1);
   wire_context(root,{"companion_link","companion_aim_hand","companion_aim_device","companion_fingers","companion_reactions","keys","positions","columns","character_preset","character_override","beatmap_artwork_palette","telemetry_provider"});

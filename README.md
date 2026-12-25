@@ -7,7 +7,7 @@ The original SFML application is preserved in
 the [public JKPS fork](https://github.com/myrqyry/JKPS) and its history;
 this repository builds only the native tools.
 
-## Current development checkpoint — December 14, 2026
+## Native tools
 
 - **Overlay and Linked HUD:** twenty-eight independently placeable panel types,
   including score/judgments, beatmap metadata, recent timing, connection
@@ -18,7 +18,7 @@ this repository builds only the native tools.
   mouse/tablet aiming, articulated fingers with visual assignment, activity
   expressions, provider-driven reactions and nineteen synthetic preview modes.
 - **Telemetry:** shared tosu v2 WebSocket with HTTP fallback, StreamCompanion
-  token deltas, immutable deduplicated observations, bounded retry backoff
+  token deltas and AppBridge native custom-ruleset snapshots, immutable deduplicated observations, bounded retry backoff
   and continuity-aware artwork refresh.
 - **Rendering:** synchronous by default; bounded opt-in asynchronous
   raster workers with prewarming and tick-first dispatch, experimental
@@ -45,7 +45,7 @@ compatibility with existing scenes and integrations.
 
 ### Continuous integration
 
-[Native OBS qualification](https://github.com/myrqyry/beatprint/actions/workflows/ci.yml) uses the pinned shared [obs-plugin-ci](https://github.com/myrqyry/obs-plugin-ci) engine. The Linux OBS 32.2.0 job requires all 43 named CTests, verifies the staged module and notices, and tests the archived module in isolated OBS. The job produces module-only test artifacts with corresponding source; the standalone Character Workshop is built but is not included in those CI artifacts. These are test packages, not published releases.
+[Native OBS qualification](https://github.com/myrqyry/beatprint/actions/workflows/ci.yml) uses the pinned shared [obs-plugin-ci](https://github.com/myrqyry/obs-plugin-ci) engine. The Linux OBS 32.2.0 job requires all 45 named CTests, verifies the staged module and notices, and tests the archived module in isolated OBS. The job produces module-only test artifacts with corresponding source; the standalone Character Workshop is built but is not included in those CI artifacts. These are test packages, not published releases.
 
 ### Linux installation
 
@@ -142,7 +142,7 @@ visibility. All draft changes require Save.
 Open **Tools → Rhythm Scene Director** in OBS to configure optional
 global scene automation, independent of whether any Beatprint source exists
 or is visible. It is disabled by default, with no preconfigured actions.
-Choose tosu (localhost port 24050) or StreamCompanion (20727), set a
+Choose tosu (localhost port 24050), StreamCompanion (20727), or AppBridge (private Unix socket), set a
 stable-state delay (0–5000 ms), and add rules using the scene picker.
 
 | State | tosu | StreamCompanion |
@@ -155,8 +155,7 @@ stable-state delay (0–5000 ms), and add rules using the scene picker.
 | Editor | Yes | Editing |
 | Multiplayer lobby | Yes | Not separately exposed |
 
-The four rulesets (Standard, Taiko, Catch, Mania) may have individual
-rules. An exact state/mode match takes priority over Any mode. Missing
+Standard, Taiko, Catch, Mania, Groove Coaster and Music Diver may have individual rules. AppBridge supplies gameplay and replay/watching observations only; silence is unknown/disconnected, not menu or results. An exact state/mode match takes priority over Any mode. Missing
 mode information uses only Any mode. Unknown states, stopped games and
 disconnections never trigger scene changes. The default manual override
 protection respects manual scene changes until the next known state/mode.
@@ -177,7 +176,7 @@ Rules persist with their OBS scene collection. Automation pauses in
 Studio Mode and while editing rules, and stops on collection changes
 or shutdown. No game modification, status text file, or Python runtime
 is needed. The director subscribes to the shared local telemetry session for its
-provider and port, independently of source visibility. It does not
+provider and port (or the single AppBridge endpoint), independently of source visibility. It does not
 request artwork or map graphs.
 
 To drive other plugins without scene switching, enable **Monitor
@@ -1148,10 +1147,34 @@ Enable **Show osu! telemetry** and choose **Telemetry provider**:
   backward seeks/retries and map ID changes, and unchanged metadata
   is retained. Mods and current BPM are displayed when provided.
 
-Run the selected telemetry service separately. Each provider has its own
-configurable localhost port. Existing tosu settings remain compatible.
+- **AppBridge (Groove Coaster / Music Diver)**: select this provider in the
+  overlay, standalone Companion, or Rhythm Scene Director. Beatprint hosts
+  the native v1 receiver itself; the AppBridge Python receiver is not needed.
+  Launch osu!lazer with the cooperative custom ruleset DLL and
+  `APPBRIDGE_RHYTHM_TELEMETRY=1` in its environment. Both processes use the
+  same private, user-owned `XDG_RUNTIME_DIR`. The socket is
+  `appbridge-rhythm-v1.sock` (0600); it has no TCP port. An existing
+  receiver is never replaced. If another receiver is running, stop that
+  receiver or use its observations instead.
+  The panel shows native combo, accuracy (percent), score, health, sampled
+  input state, judged/miss counts, pause, replay, fever and Kiai. The timing panel shows sampled beat/phase and energy, bass, mids, highs and onset when the producer supplies audio features. Groove
+  Coaster inputs are Primary/Secondary; Music Diver inputs are Screen
+  Top/Bottom/Left/Right, then Edge Top/Bottom/Left/Right. The provider
+  rejects malformed, oversized or out-of-order packets, shares one receiver
+  across local subscribers, retains a bounded sequence history, and clears
+  stale snapshots after 1.5 seconds. A currently active session is not
+  displaced by a competing session. A new session has a new continuity
+  epoch. The receiver observes arrival freshness rather than treating the
+  producer clock as an audio/video sync clock.
+  No beatmap identity, PP, rank, hit error series, chart progress, or artwork
+  is inferred. Companion reactions may use native combo/miss observations
+  during gameplay. Practice history requires a real map identity and is
+  unavailable from this provider.
+
+tosu and StreamCompanion require the selected service separately and each has
+a configurable localhost port.
 Beatprint never reads game memory, modifies the game, installs hooks or sends
-game inputs. Both providers feed the same native panel for map title,
+game inputs. The HTTP/WebSocket providers feed the native panel for map title,
 artist, combo, accuracy, pp, unstable rate, recent signed hit errors
 (up to 64), and approximate map progress. Missing fields display as
 unavailable. A process-wide session is shared by all active sources and

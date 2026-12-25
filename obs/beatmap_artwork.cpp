@@ -92,6 +92,7 @@ std::shared_ptr<const BeatmapArt> decode_beatmap_art(std::string_view bytes){
   return result;
 }
 std::shared_ptr<const BeatmapArt> fetch_beatmap_art(TelemetryProvider provider,int port){
+  if(provider==TelemetryProvider::AppBridge)return {};
   if(port<1||port>65535||!initialize_curl())return {};
   std::unique_ptr<CURL,decltype(&curl_easy_cleanup)> curl(curl_easy_init(),curl_easy_cleanup);
   if(!curl)return {};

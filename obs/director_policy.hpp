@@ -51,7 +51,7 @@ struct DirectorRule{
   std::vector<VisibilityAction> visibility;
 };
 inline bool append_scene_rule(std::vector<DirectorRule>& rules,Activity activity,int mode,const std::string& scene){
-  if(activity<Activity::menu||activity>Activity::multiplayer||mode< -1||mode>3||scene.empty()||scene.size()>128||rules.size()>=64)return false;
+  if(activity<Activity::menu||activity>Activity::multiplayer||mode< -1||mode>5||scene.empty()||scene.size()>128||rules.size()>=64)return false;
   for(const auto& r:rules)if(r.activity==activity&&r.mode==mode)return false;
   DirectorRule r;r.activity=activity;r.mode=mode;r.scene=scene;rules.push_back(std::move(r));return true;
 }
