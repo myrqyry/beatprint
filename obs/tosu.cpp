@@ -1,4 +1,5 @@
 #include "tosu.hpp"
+#include "input_clock.hpp"
 #include "local_http.hpp"
 #include <QCryptographicHash>
 #include "stream_companion.hpp"
@@ -101,7 +102,7 @@ static size_t receive(char* p,size_t size,size_t nmemb,void* context){
 namespace {
 using CurlHandle=std::unique_ptr<CURL,decltype(&curl_easy_cleanup)>;
 CurlHandle make_curl(){return CurlHandle(initialize_curl()?curl_easy_init():nullptr,curl_easy_cleanup);}
-std::optional<TosuSnapshot> fetch_with_handle(CURL* h,int port,bool include_map){
+std::optional<TosuSnapshot> fetch_with_handle(CURL* h,int port,bool include_map,int64_t* received=nullptr){
   if(!h||port<1||port>65535)return {};
   std::string body,url="http://127.0.0.1:"+std::to_string(port)+"/json/v2";
   curl_easy_setopt(h,CURLOPT_URL,url.c_str());curl_easy_setopt(h,CURLOPT_PROXY,"");
@@ -109,6 +110,7 @@ std::optional<TosuSnapshot> fetch_with_handle(CURL* h,int port,bool include_map)
   curl_easy_setopt(h,CURLOPT_CONNECTTIMEOUT_MS,150L);curl_easy_setopt(h,CURLOPT_TIMEOUT_MS,350L);
   curl_easy_setopt(h,CURLOPT_WRITEFUNCTION,receive);curl_easy_setopt(h,CURLOPT_WRITEDATA,&body);
   if(curl_easy_perform(h)!=CURLE_OK)return {};
+  if(received)*received=input_clock_ms();
   long code=0;curl_easy_getinfo(h,CURLINFO_RESPONSE_CODE,&code);
   if(code!=200)return {};
   auto next=parse_tosu(body,include_map);
@@ -129,6 +131,8 @@ class SharedTelemetry {
   uint64_t generation=0,continuity=0;
   std::shared_ptr<const TosuSnapshot> latest,compact;
   TelemetryHealth status;
+  int64_t received_ms=-1,map_received_ms=-1;
+  uint64_t clock_epoch=0;
   unsigned consecutive=0;
   std::thread worker;
 public:
@@ -152,6 +156,11 @@ public:
     std::lock_guard lock(mutex);return include_map?latest:compact;
   }
   TelemetryHealth health()const{std::lock_guard lock(mutex);return status;}
+  TelemetryReceipt receipt(bool include_map)const{
+    std::lock_guard lock(mutex);
+    auto data=include_map?latest:compact;
+    return data?TelemetryReceipt{data,received_ms,map_received_ms,clock_epoch}:TelemetryReceipt{};
+  }
 private:
   struct Publication {std::shared_ptr<TosuSnapshot> full,compact;};
   static Publication prepare_publication(std::optional<TosuSnapshot> next){
@@ -164,7 +173,29 @@ private:
     full->timing=std::move(timing);full->strain=std::move(strain);
     return {std::move(full),std::move(slim)};
   }
-  void publish_locked(Publication next){
+  void publish_locked(Publication next,int64_t received,bool fresh_map){
+    if(next.full){
+      const auto& s=*next.full;
+      const bool interrupted=!latest || s.transport!=latest->transport ||
+        s.playing!=latest->playing || s.context!=latest->context ||
+        s.art_key!=latest->art_key || s.mods!=latest->mods ||
+        s.in_break!=latest->in_break || s.timing!=latest->timing ||
+        bool(s.native)!=bool(latest->native) ||
+        (s.native&&latest->native&&(s.native->session!=latest->native->session||
+                                   s.native->paused!=latest->native->paused)) ||
+        (s.map_time_ms&&latest->map_time_ms&&*s.map_time_ms<*latest->map_time_ms) ||
+        (map_received_ms>=0&&received-map_received_ms>500);
+      if(interrupted){++clock_epoch;map_received_ms=-1;}
+      // A delta without a time field and an unchanged cached time never
+      // extend clock freshness. Other fields can still update the HUD.
+      if(s.playing&&fresh_map&&s.map_time_ms&&
+         (!latest||!latest->map_time_ms||s.map_time_ms!=latest->map_time_ms))
+        map_received_ms=received;
+      if(!s.playing||!s.map_time_ms||s.in_break.value_or(false)||
+         (s.native&&(s.native->paused||s.native->replay)))map_received_ms=-1;
+      received_ms=received;
+    }else{received_ms=map_received_ms=-1;++clock_epoch;}
+
     if(!next.full){latest.reset();compact.reset();status.phase=TelemetryPhase::Waiting;return;}
     ++status.accepted;consecutive=0;status.retry_ms=0;
     status.phase=next.full->transport==TelemetryTransport::Http?TelemetryPhase::Polling:TelemetryPhase::Streaming;
@@ -200,10 +231,10 @@ private:
       if(provider!=TelemetryProvider::Tosu){
         try{
           auto cancelled=[&]{std::lock_guard guard(mutex);return stopping||g!=generation||!clients;};
-          auto publish=[&](auto next){
+          auto publish=[&](auto next,int64_t received,bool fresh_map){
               auto publication=prepare_publication(std::move(next));
               std::lock_guard guard(mutex);
-              if(g==generation&&clients&&!stopping)publish_locked(std::move(publication));
+              if(g==generation&&clients&&!stopping)publish_locked(std::move(publication),received,fresh_map);
           };
           if(provider==TelemetryProvider::AppBridge)run_appbridge_session(cancelled,publish);
           else run_sc_session(port,include_map,cancelled,publish);
@@ -217,10 +248,10 @@ private:
             run_tosu_session(port,
               [&]{std::lock_guard guard(mutex);return map;},
               [&]{std::lock_guard guard(mutex);return stopping||g!=generation||!clients;},
-              [&](auto next){
+              [&](auto next,int64_t received,bool fresh_map){
                 auto publication=prepare_publication(std::move(next));
                 std::lock_guard guard(mutex);
-                if(g==generation&&clients&&!stopping)publish_locked(std::move(publication));
+                if(g==generation&&clients&&!stopping)publish_locked(std::move(publication),received,fresh_map);
               });
           }catch(...){}
           lock.lock();
@@ -230,17 +261,17 @@ private:
           include_map=map;
           lock.unlock();
         }
-        Publication publication;
+        Publication publication;int64_t received=-1;bool fresh_map=true;
         try{
           if(!curl)curl=make_curl();
-          publication=prepare_publication(fetch_with_handle(curl.get(),port,include_map));
+          publication=prepare_publication(fetch_with_handle(curl.get(),port,include_map,&received));
         }catch(...){publication={};}
         lock.lock();
         if(g==generation&&clients&&!stopping){
           // Retry the WebSocket only if HTTP stops working or a new
           // subscription begins; healthy legacy servers are not reprobed.
           if(!publication.full){probe_socket=true;++status.failures;}
-          publish_locked(std::move(publication));
+          publish_locked(std::move(publication),received,fresh_map);
         }
       }
       if(stopping||g!=generation||!clients)continue;
@@ -320,6 +351,10 @@ void TosuPoller::configure(bool enabled,int port,TelemetryProvider provider,bool
 std::shared_ptr<const TosuSnapshot> TosuPoller::shared_snapshot()const{
   std::lock_guard lock(impl->mutex);
   return impl->session?impl->session->snapshot(impl->include_map):nullptr;
+}
+TelemetryReceipt TosuPoller::receipt()const{
+  std::lock_guard lock(impl->mutex);
+  return impl->session?impl->session->receipt(impl->include_map):TelemetryReceipt{};
 }
 TelemetryHealth TosuPoller::health()const{
   std::lock_guard lock(impl->mutex);return impl->session?impl->session->health():TelemetryHealth{};

@@ -17,7 +17,7 @@ struct CompanionRasterJob {
 };
 struct RasterFrame {
   int width=0,height=0,stride=0;
-  Time model_time=0,submitted_at=0;
+  Time model_time=0,submitted_at=0,ready_at=-1;
   uint64_t serial=0,generation=0;
   int64_t drawn_average=-1;
   bool failed=false;

@@ -82,11 +82,15 @@ int main(){
   send(json(sample()));
   wait([&]{return first.snapshot()&&second.snapshot();},"both receive real datagram");
   const auto initial=first.snapshot()->continuity;
+  const auto receipt=first.receipt();
+  check(receipt.snapshot==first.shared_snapshot()&&receipt.map_received_ms>=0,"native datagram receipt");
+
   send(json(sample()));auto old=sample(2);old["source_ns"]=1;send(json(old));
   send(std::string(4097,' '));
   auto rewind=sample(3);rewind["map_time_ms"]=-100;send(json(rewind));
   wait([&]{auto s=second.snapshot();return s&&s->map_time_ms==-100;},"rewind accepted");
   check(second.snapshot()->continuity==initial,"same session continuity");
+  check(second.receipt().clock_epoch!=receipt.clock_epoch,"rewind invalidates clock without changing native session");
   auto other=sample(1,"musicdiver",QString(32,'b'));other["fever"]=false;send(json(other));
   std::this_thread::sleep_for(100ms);
   check(first.snapshot()->context.mode==4,"active session cannot be displaced");

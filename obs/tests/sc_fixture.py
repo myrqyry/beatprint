@@ -57,6 +57,19 @@ def serve(listener, errors, stop):
             if "mapStrains" in tokens:
                 assert "mapTimingPoints" in tokens
                 payload.update(mapStrains={"0":1,"10000":5,"20000":2,"30000":4,"40000":1},mapTimingPoints=[{"startTime":0,"beatLength":500},{"startTime":8000,"beatLength":250}])
+            if "--chart-clock" in sys.argv:
+                assert "mapTimingPoints" in tokens
+                payload.update(time=1,currentBpm=240,mods="DT",isBreakTime=0,
+                               mapTimingPoints=[{"startTime":0,"beatLength":375},{"startTime":100000,"beatLength":500}])
+                start=time.monotonic()
+                send(conn,payload)
+                for i in range(1,51):
+                    if stop.wait(max(0,start+i*.1-time.monotonic())):
+                        return
+                    send(conn,{"time":1+1.5*(time.monotonic()-start)})
+                send(conn,{"isBreakTime":1})
+                stop.wait(3)
+                return
             send(conn,payload)
             time.sleep(.15)
             send(conn,dict(combo=43,miss=1,sliderBreaks=2,isBreakTime=1,c300=41,currentMaxCombo=43,score=123999))

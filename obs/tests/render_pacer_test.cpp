@@ -31,5 +31,26 @@ int main(){
     auto t=3000+i*100;auto id=p.submitted(t);check(p.accept(id,t,t+2,1000),"recovery");
   }
   check(p.interval_ms()==16,"cadence recovers when raster cost drops");
+  RenderDeadline deadline;
+  check(!deadline.target(0)&&deadline.permits(0,true),"cold scheduler abstains");
+  for(int i=0;i<8;++i){deadline.render(100+16*i);deadline.completed(90+16*i,95+16*i);}
+  const auto target=deadline.target(213);
+  check(target&&*target==228,"measured 16ms cadence and service lead");
+  check(deadline.permits(213,false)&&!deadline.permits(213,true),"avoid pending animation replacement");
+  deadline.submitted(213);
+  check(!deadline.permits(216,false)&&deadline.permits(226,false),"at most one request per predicted consumer slot");
+  deadline.render(400);
+  check(!deadline.target(400)&&deadline.permits(400,true),"idle/irregular cadence returns to baseline");
+  RenderPacer predictive;predictive.enable_deadline(true);
+  for(int i=0;i<8;++i){
+    auto t=100+i*16;predictive.observe_render(t);
+    if(i)check(predictive.accept(i,t-16,t,3000,t-10),"completed service evidence");
+    predictive.submitted(t);
+  }
+  predictive.observe_render(228);
+  check(!predictive.can_submit(228,false)&&predictive.can_submit(228,true),"urgent bypass preserved under deadline policy");
+  check(predictive.overdue(300),"watchdog still bounds stalled producer");
+  predictive.fallback(300);
+  check(!predictive.async_allowed(1299)&&predictive.async_allowed(1300),"deadline fallback retains cooldown");
   std::cout<<"Render pacing urgency, progress deadline, stale rejection, cooldown and recovery PASS\n";
 }

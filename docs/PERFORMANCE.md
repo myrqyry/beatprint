@@ -2,14 +2,33 @@
 
 ## Current verification reference
 
-At implementation revision `248215f` the configured Linux OBS
+The December 15, 2026 development checkpoint at 37eced4 passed all
+43 named CTests in 148.17 seconds (no failures or skips) in the
+existing local RelWithDebInfo build. Local SDK metadata reports
+32.0.1 and the OBS executable reports 32.2.0; these are not a
+fresh pinned hosted SDK build. The exact configured inventory and
+two caller adapter tests passed. Native integration tests cover
+X11 capture, the linked HUD, both asynchronous paths, tosu and
+StreamCompanion loopback fixtures, rhythm setup and the editor.
+The real installed five-file CI payload and ten-file local archive
+passed file/notice byte and executable checks, including the local
+archive checksum. The latter includes the standalone workshop;
+the shared CI artifact does not.
+
+Beatprint run 49472128373 passed its Linux OBS 32.2.0 job at
+fd1d6e3. Results apply to the tested source revision.
+The fresh local suite is a correctness regression, not a latency
+benchmark, hardware qualification or live gameplay test. No
+installation or live OBS changes were performed.
+
+
+At the historical implementation revision `248215f` the configured Linux OBS
 suite passed **43/43** in 60.66 seconds. Earlier 38-test results
 below belong to their recorded revisions; the five additional
 tosu transport/native tests were added later. Earlier performance
 measurements likewise retain their original workload, revision and
 limitations, rather than being represented as a new benchmark of the
-latest build. See the December 5 entries for the latest telemetry
-and sixteen-panel fixture coverage.
+latest build. The December 5 entries record telemetry and sixteen-panel fixture coverage at that checkpoint, not the current 28-panel inventory.
 
 
 ## Reproduce
@@ -1160,3 +1179,43 @@ path. Full rebuilt configured regression: 43/43 passed in 74.65 seconds.
 Visibility is a point-in-time property check, not feed readiness; real
 desktop Properties presentation and live broadcast remain unqualified.
 No live installation or publication.
+
+### December 29 — deadline-aware raster experiment
+
+The optional `JKPS_DEADLINE_RASTER=1` tracks a small measured render
+cadence window and p90 submission-to-worker-ready service time including
+queueing, chooses a predicted consumer slot, and suppresses redundant
+animation-only submissions while a qualified frame is pending. Urgent
+inputs bypass the policy; uncertified/idle cadence uses existing
+pacing. Worker-ready age is now separately observable from submission
+age. The synchronous default, watchdog and generation checks remain.
+
+A/B on Ryzen 7700, isolated Xvfb software rendering; same module within
+each pair. Single-source runs were repeated twice with order reversed.
+The eight-source run used two shared raster lanes and the equivalent
+bounded insertion-sort quantile implementation. No physical gameplay
+or display scanout measured.
+
+| Active fixture | Baseline p50 / p95 / p99 readback ms | Deadline option p50 / p95 / p99 ms |
+| --- | --- | --- |
+| One source warm, repeat 1 | 22.14 / 28.43 / 28.91 | 20.24 / 26.64 / 27.14 |
+| One source warm, repeat 2 | 19.52 / 25.78 / 26.56 | 22.09 / 28.67 / 29.38 |
+| One source cold, repeat 1 | 13.12 / 21.25 / 21.25 | 19.05 / 24.89 / 24.89 |
+| One source cold, repeat 2 | 18.77 / 24.61 / 24.61 | 13.15 / 21.22 / 21.22 |
+| Eight sources, shared lanes | 16.58 / 32.62 / 37.06 | 16.86 / 28.23 / 43.94 |
+
+All 194 expected transitions per arm were observed across these five comparisons. Each warm single
+and shared-eight arm observed 60/60; each cold arm observed 7/7. The
+option had zero deferrals in single-source runs and eight deferrals
+across the eight-source shared run. Shared-eight CPU was 268.45% vs
+272.07%; one missed render deadline in each arm, zero missed input
+transitions and zero watchdog fallbacks. The shared p95 improved but
+p99 worsened; single-source direction reversed by repetition.
+
+**Decision:** retain strictly opt-in for research, no claim of a general
+latency or CPU win, and do not promote it over the current default.
+Reproduce with `scripts/benchmark-deadline-linux.sh BUILD OUT 2 1`
+(the last argument includes shared-eight contention), and inspect the
+[aggregate receipts](receipts/deadline-20261229.json). Repeat across
+real games, differing FPS, queues, cold starts and hardware before
+considering promotion.

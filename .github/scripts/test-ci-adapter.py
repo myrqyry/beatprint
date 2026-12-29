@@ -14,11 +14,14 @@ spec.loader.exec_module(adapter)
 class AdapterTests(unittest.TestCase):
     def test_inventory(self):
         names = adapter.test_inventory(ROOT, 'linux-x86_64', '32.2.0')
-        self.assertEqual(len(set(names)), 45)
+        self.assertEqual(len(set(names)), 48)
         self.assertIn('jkps-editor', names)
         self.assertIn('jkps-sc-obs', names)
         self.assertIn('jkps-appbridge', names)
         self.assertIn('jkps-appbridge-obs', names)
+        self.assertIn('jkps-clock-bridge', names)
+        self.assertIn('jkps-clock-evidence', names)
+        self.assertIn('jkps-chart-clock-obs', names)
         with self.assertRaises(ValueError):
             adapter.test_inventory(ROOT, 'windows-x64', '32.2.0')
 

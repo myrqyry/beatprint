@@ -54,6 +54,7 @@
 #include "raster_mailbox.hpp"
 #include "raster_surface.hpp"
 #include "render_pacer.hpp"
+#include "clock_bridge.hpp"
 #include "character_recipe.hpp"
 #include "character_workshop.hpp"
 #include "director.hpp"
@@ -113,8 +114,10 @@ struct Settings {
   bool artwork_palette=false,artwork_backdrop=false,artwork_full_theme=false;
   int artwork_height=112,artwork_strength=70;
   bool needs_art()const{return artwork_mode!="off"||artwork_palette||artwork_backdrop||artwork_full_theme;}
-  bool reaction_feed=false,practice_attempts=false;
-  bool needs_telemetry()const{return tosu||map_view||needs_art()||reaction_feed||practice_attempts;}
+  bool reaction_feed=false,practice_attempts=false,chart_clock=false;
+  int chart_age_ms=250;
+  bool needs_map_timing()const{return map_view||chart_clock;}
+  bool needs_telemetry()const{return tosu||map_view||needs_art()||reaction_feed||practice_attempts||chart_clock;}
   int tablet_height=110;
   int tosu_port=24050,sc_port=20727;
   TelemetryProvider telemetry_provider=TelemetryProvider::Tosu;
@@ -154,11 +157,11 @@ struct FrameTheme{
 struct RenderProfile {
   RenderSamples paint,upload,callback;
   uint64_t redraws=0,reused=0,texture_allocations=0,cache_hits=0,cache_misses=0,cache_bypassed=0,worker_frames=0;
-  RenderSamples worker_paint,frame_age,model_age;
+  RenderSamples worker_paint,frame_age,model_age,worker_service,ready_age;
   uint64_t stale_frames=0,watchdog_fallbacks=0,paced_frames=0,urgent_requests=0;
   uint64_t deck_hits=0,deck_builds=0,hud_publications=0,hud_shared_views=0;
   uint64_t analytics_builds=0,analytics_views=0;
-  uint64_t tick_submissions=0,render_submissions=0;
+  uint64_t tick_submissions=0,render_submissions=0,deadline_ready=0,deadline_skips=0;
   void account(cairo_surface_t* surface){
     if(!surface)return;
     const auto stats=text_cache_stats(surface);
@@ -186,7 +189,9 @@ struct RenderProfile {
         stage,(unsigned long long)v.count,v.retained,v.p50,v.p95,v.p99);
     };
     log("paint",paint);log("upload",upload);log("callback",callback);
-    if(worker_frames){log("worker_paint",worker_paint);log("frame_age",frame_age);log("model_age",model_age);}
+    if(worker_frames){log("worker_paint",worker_paint);log("frame_age",frame_age);log("model_age",model_age);log("worker_service",worker_service);log("ready_age",ready_age);}
+    if(deadline_ready||deadline_skips)blog(LOG_INFO,"[jkps-profile] deadline qualified_renders=%llu deferrals=%llu",
+      (unsigned long long)deadline_ready,(unsigned long long)deadline_skips);
     blog(LOG_INFO,"[jkps-profile] pacing stale=%llu watchdog=%llu deferred=%llu urgent=%llu",
          (unsigned long long)stale_frames,(unsigned long long)watchdog_fallbacks,
          (unsigned long long)paced_frames,(unsigned long long)urgent_requests);
@@ -214,6 +219,7 @@ struct RenderState {
   // in the immutable detached parent publication.
   std::shared_ptr<const RenderState> hud_parent;
   std::shared_ptr<const InputAnalyticsSummary> input_summary;
+  std::shared_ptr<const ChartClockView> chart_view;
   const Model& model_view()const{return hud_parent?hud_parent->model:model;}
   const std::vector<SvgPair>& artwork_view()const{return hud_parent?hud_parent->artwork:artwork;}
   explicit RenderState(bool is_companion=false):companion(is_companion){}
@@ -240,6 +246,8 @@ using OverlayRasterWorker=RasterMailbox<RenderState,OverlayRasterPainter>;
 struct Overlay : RenderState {
   ReactionTracker reactions;
   PracticeTracker practice;
+  ClockBridge clock_bridge;
+  int64_t chart_seen_at=-1;uint64_t chart_seen_epoch=0;
   std::shared_ptr<const TosuSnapshot> practice_seen;
   obs_source_t* source;
   const bool hud;
@@ -354,6 +362,9 @@ struct Overlay : RenderState {
       raster_worker=std::make_unique<CompanionRasterWorker>(bool(profile));}
     else if(const auto* env=std::getenv("JKPS_ASYNC_OVERLAY");!hud&&env&&std::string_view(env)=="1")
       overlay_worker=std::make_unique<OverlayRasterWorker>(bool(profile));
+    if((raster_worker||overlay_worker)){
+      if(const auto* env=std::getenv("JKPS_DEADLINE_RASTER");env&&std::string_view(env)=="1")pacer.enable_deadline(true);
+    }
     if(const auto* env=std::getenv("JKPS_ASYNC_RENDER_DISPATCH");env&&std::string_view(env)=="1")render_dispatch_only=true;
     if(const auto* env=std::getenv("JKPS_DISABLE_TEXT_CACHE");env&&std::string_view(env)=="1")cache_text=false;
   }
@@ -549,7 +560,10 @@ void paint_rhythm(cairo_t* c,RenderState& o){
   else std::snprintf(line,sizeof line,"TAP INTERVAL  —   ·   MAD —");
   text(c,line,4,top,o.w-8,13,o.theme.ink,true,s.font);
   if(s.rhythm_holds)std::snprintf(line,sizeof line,"HOLD DURATION   ·   %d s",s.rhythm_seconds);
-  else if(s.reference_bpm>0 && history.anchor>=0){
+  else if(s.chart_clock){
+    const auto state=o.chart_view?o.chart_view->state:ChartClockState::Waiting;
+    std::snprintf(line,sizeof line,"Chart estimate · %s",chart_clock_label(state));
+  }else if(s.reference_bpm>0 && history.anchor>=0){
     if(history.last>=0 && now-history.last<=2000)
       std::snprintf(line,sizeof line,"Reference %d BPM × %d   ·   %+.0f ms",s.reference_bpm,s.subdivision,history.grid_offset(history.group,s.reference_bpm,s.subdivision));
     else std::snprintf(line,sizeof line,"Reference %d BPM × %d",s.reference_bpm,s.subdivision);
@@ -564,7 +578,16 @@ void paint_rhythm(cairo_t* c,RenderState& o){
     rgba(c,o.theme.ink,i%2?.065:.025);cairo_rectangle(c,left,y,right-left,s.rhythm_row);cairo_fill(c);
     rgba(c,o.theme.ink,.10);cairo_move_to(c,left,y+s.rhythm_row);cairo_line_to(c,right,y+s.rhythm_row);cairo_stroke(c);
   }
-  if(!s.rhythm_holds && s.reference_bpm>0 && history.anchor>=0){
+  if(!s.rhythm_holds && s.chart_clock && o.chart_view && o.chart_view->tick_count){
+    for(size_t i=0;i<o.chart_view->tick_count;++i){
+      const auto& tick=o.chart_view->ticks[i];
+      const auto a=xpos(tick.host.lo),b=xpos(tick.host.hi);
+      rgba(c,o.theme.graph,tick.major?.18:.08);
+      cairo_rectangle(c,a,plot_top,std::max(1.,b-a),bottom-plot_top);cairo_fill(c);
+      rgba(c,o.theme.graph,tick.major?.45:.20);
+      const auto x=(a+b)/2;cairo_move_to(c,x,plot_top);cairo_line_to(c,x,bottom);cairo_stroke(c);
+    }
+  }else if(!s.rhythm_holds && !s.chart_clock && s.reference_bpm>0 && history.anchor>=0){
     const double step=60000./s.reference_bpm/s.subdivision;
     const auto first=static_cast<int64_t>(std::ceil((now-span-history.anchor)/step));
     const auto last=static_cast<int64_t>(std::floor((now-history.anchor)/step));
@@ -664,6 +687,28 @@ void paint_extra_hud(cairo_t* c,RenderState& o){
     if(!value)return std::string("—");
     char buffer[48];std::snprintf(buffer,sizeof buffer,format,*value);return std::string(buffer);
   };
+  if(panel=="chart-timing"){
+    const auto view=o.hud_parent?o.hud_parent->chart_view:o.chart_view;
+    line("CHART CLOCK · CONDITIONAL",2,13,true);
+    if(!s.chart_clock||!view){line("Enable chart clock on the linked overlay",25,12);return;}
+    const auto& v=*view;
+    line(chart_clock_label(v.state),22,12,true);
+    line(v.assumed_age_ms?"Assumed sample age ≤ "+std::to_string(v.assumed_age_ms)+" ms":"Sample age unknown · physical only",39,11);
+    auto range=[](std::optional<ClockRange> a,const char* format){
+      if(!a)return std::string("—");
+      char b[96];std::snprintf(b,sizeof b,format,a->lo,a->hi);return std::string(b);
+    };
+    line("Map clock "+range(v.rate,"%.3f–%.3f×")+" · Provider BPM "+fmt(v.reported_bpm,"%.0f"),56,11);
+    line("Host beat "+range(v.beat_ms,"%.1f–%.1f ms")+" · Grid ×"+std::to_string(v.subdivision),73,11);
+    line("Physical tap vs grid "+range(v.grid_offset_ms,"%+.0f…%+.0f ms"),90,12,true);
+    if(v.begin>=0&&v.end>=v.begin){
+      line("Covered "+fmt((v.end-v.begin)/1000.,"%.1f s")+" · "+std::to_string(v.rhythm.presses)+" taps"+(v.rhythm.truncated?" · capped":""),111,11);
+      line("Chords "+std::to_string(v.rhythm.chords)+" · Stream "+std::to_string(v.rhythm.longest_stream)+
+        " · Gaps ≤ "+std::to_string(v.policy.stream_gap_ms)+" ms",129,11);
+    }else line("Waiting for a stable, covered chart segment",111,11);
+    line("No game judgment or audio synchronization",151,10);
+    return;
+  }
   if(panel=="encoder-motion"){
     line("RELATIVE ENCODER MOTION",2,13,true);
     const auto& samples=o.hud_parent?o.hud_parent->capture_status.relative:o.capture_status.relative;
@@ -1633,6 +1678,8 @@ void defaults(obs_data_t* d){
   obs_data_set_default_int(d,"beatmap_artwork_height",112);obs_data_set_default_int(d,"beatmap_artwork_strength",70);
   obs_data_set_default_string(d,"telemetry_provider","tosu");obs_data_set_default_int(d,"sc_port",20727);
   obs_data_set_default_bool(d,"practice_attempts",false);
+  obs_data_set_default_bool(d,"chart_clock",false);
+  obs_data_set_default_int(d,"chart_age_ms",250);
   obs_data_set_default_string(d,"analytics_preset","standard");
   obs_data_set_default_int(d,"analytics_window",12);obs_data_set_default_int(d,"analytics_chord",20);
   obs_data_set_default_int(d,"analytics_burst",250);obs_data_set_default_int(d,"analytics_cadence",1000);
@@ -1721,6 +1768,8 @@ Settings read_settings(obs_data_t* d,bool companion){
   n.mouse_aim_capture=obs_data_get_bool(d,"mouse_aim_capture");
   n.reaction_feed=obs_data_get_bool(d,"reaction_feed");
   n.practice_attempts=!companion&&obs_data_get_bool(d,"practice_attempts");
+  n.chart_clock=!companion&&obs_data_get_bool(d,"chart_clock");
+  n.chart_age_ms=integer("chart_age_ms",0,1000);
   n.tablet=obs_data_get_bool(d,"tablet");n.tablet_path=obs_data_get_string(d,"tablet_path");n.tablet_height=integer("tablet_height",60,220);
   n.map_view=obs_data_get_bool(d,"map_view");
   n.artwork_mode=obs_data_get_string(d,"beatmap_artwork_mode");
@@ -1763,8 +1812,8 @@ void update(void* data,obs_data_t* d){
   if(!bindings_changed)for(size_t i=0;i<n.bindings.size();++i)
     if(lower(n.bindings[i].name)!=lower(o.cfg.bindings[i].name)){bindings_changed=true;break;}
   if(!n.needs_art()||n.telemetry_port()!=o.cfg.telemetry_port()||n.telemetry_provider!=o.cfg.telemetry_provider)o.clear_beatmap_art();
-  if(n.map_view!=o.cfg.map_view || n.needs_telemetry()!=o.cfg.needs_telemetry() || n.telemetry_port()!=o.cfg.telemetry_port() || n.telemetry_provider!=o.cfg.telemetry_provider){
-    o.telemetry.reset();o.telemetry_health={};o.health_sample_at=-1;o.tosu_poller.configure(n.needs_telemetry() && o.visible,n.telemetry_port(),n.telemetry_provider,n.map_view);
+  if(n.needs_map_timing()!=o.cfg.needs_map_timing() || n.needs_telemetry()!=o.cfg.needs_telemetry() || n.telemetry_port()!=o.cfg.telemetry_port() || n.telemetry_provider!=o.cfg.telemetry_provider){
+    o.telemetry.reset();o.telemetry_health={};o.health_sample_at=-1;o.tosu_poller.configure(n.needs_telemetry() && o.visible,n.telemetry_port(),n.telemetry_provider,n.needs_map_timing());
   }
   if(n.reaction_policy!=o.cfg.reaction_policy||n.companion_reactions!=o.cfg.companion_reactions||n.companion_link!=o.cfg.companion_link||
      n.telemetry_port()!=o.cfg.telemetry_port()||n.telemetry_provider!=o.cfg.telemetry_provider){
@@ -1773,6 +1822,11 @@ void update(void* data,obs_data_t* d){
   if(n.practice_attempts!=o.cfg.practice_attempts||n.telemetry_port()!=o.cfg.telemetry_port()||n.telemetry_provider!=o.cfg.telemetry_provider){
     o.practice.observe({},clock_ms());o.practice_seen.reset();o.practice_view=o.practice.view();
   }
+  if(n.chart_clock!=o.cfg.chart_clock||n.chart_age_ms!=o.cfg.chart_age_ms||
+     n.telemetry_provider!=o.cfg.telemetry_provider||n.telemetry_port()!=o.cfg.telemetry_port()||bindings_changed){
+    o.clock_bridge.reset();o.chart_view.reset();
+  }
+  if(n.analytics_policy!=o.cfg.analytics_policy||n.subdivision!=o.cfg.subdivision)o.chart_view.reset();
   o.cfg=std::move(n);o.invalidate_hud_feed();
   if(bindings_changed){
     o.model=Model(o.cfg.bindings.size());o.practice.reset();o.practice_seen.reset();o.practice_view={};
@@ -1783,8 +1837,8 @@ void update(void* data,obs_data_t* d){
 }
 // The projected state is a presentation-only copy. It cannot start capture,
 // request telemetry, or mutate the parent model.
-constexpr const char* hud_panels[]={"stats","graph","rhythm","holds","keys","trails","input","game","map","tablet","artwork","image","judgments","metadata","timing-summary","connection","lane-balance","chords","bursts","lane-holds","lane-cadence","streams","consistency","activity-map","rate-comparison","peak-history","practice","encoder-motion"};
-constexpr const char* hud_labels[]={"KPS / statistics","KPS history","Tap timing","Hold duration","Keys only","Trails only","Keys and trails","Game telemetry","Beatmap timing / difficulty","Tablet","Now playing card","Artwork only","Judgment counters / score","Beatmap metadata","Recent timing summary","Provider connection health","Input balance","Chord activity","Input bursts","Lane hold statistics","Lane cadence","Stream activity","Rhythm consistency","Input activity map","Rolling / sensitive KPS","Five-minute peak KPS history","Practice statistics","Relative encoder motion"};
+constexpr const char* hud_panels[]={"stats","graph","rhythm","holds","keys","trails","input","game","map","tablet","artwork","image","judgments","metadata","timing-summary","connection","lane-balance","chords","bursts","lane-holds","lane-cadence","streams","consistency","activity-map","rate-comparison","peak-history","practice","encoder-motion","chart-timing"};
+constexpr const char* hud_labels[]={"KPS / statistics","KPS history","Tap timing","Hold duration","Keys only","Trails only","Keys and trails","Game telemetry","Beatmap timing / difficulty","Tablet","Now playing card","Artwork only","Judgment counters / score","Beatmap metadata","Recent timing summary","Provider connection health","Input balance","Chord activity","Input bursts","Lane hold statistics","Lane cadence","Stream activity","Rhythm consistency","Input activity map","Rolling / sensitive KPS","Five-minute peak KPS history","Practice statistics","Relative encoder motion","Chart clock / calibrated input estimate"};
 static_assert(std::size(hud_panels)==std::size(hud_labels));
 void configure_hud_projection(RenderState& state,std::string_view panel,int width){
   auto& c=state.cfg;
@@ -1809,7 +1863,7 @@ void configure_hud_projection(RenderState& state,std::string_view panel,int widt
     state.hud_extra=std::string(panel);
     if(c.bindings.empty())state.hud_message="No inputs configured";
   }
-  else if(panel=="encoder-motion"){
+  else if(panel=="encoder-motion"||panel=="chart-timing"){
     state.hud_extra=std::string(panel);
   }
   else if(panel=="judgments"||panel=="metadata"||panel=="timing-summary"||panel=="connection"){
@@ -1835,7 +1889,7 @@ void configure_hud_projection(RenderState& state,std::string_view panel,int widt
     else if(panel=="rate-comparison")state.h=92+32*int(c.bindings.size());
     else if(panel=="peak-history")state.h=156;
     else if(panel=="practice")state.h=254;
-    else if(panel=="encoder-motion")state.h=180;
+    else if(panel=="encoder-motion"||panel=="chart-timing")state.h=180;
   }
   if(!state.hud_message.empty()&&state.h<32)state.h=64;
 }
@@ -1852,6 +1906,7 @@ void project_hud(Overlay& o,std::shared_ptr<const RenderState> snapshot,bool ret
     o.beatmap_art=snapshot->beatmap_art;
     o.telemetry=snapshot->telemetry;
     o.telemetry_health=snapshot->telemetry_health;
+    o.chart_view=snapshot->chart_view;
     o.hud_parent=snapshot;
     configure_hud_projection(o,o.hud_panel,o.hud_width);
     if(o.profile){
@@ -2095,12 +2150,13 @@ bool contextual_properties(obs_properties_t* p,obs_property_t*,obs_data_t* d){
   visible("animation_strength",keys&&str("animation")!="none");
   visible("graph_height",flag("graph"));visible("graph_seconds",flag("graph"));visible("graph_color",flag("graph"));
   for(auto* name:{"rhythm_holds","rhythm_seconds","rhythm_row"})visible(name,flag("rhythm"));
-  visible("reference_bpm",flag("rhythm")&&!flag("rhythm_holds"));
-  visible("subdivision",flag("map_view")||(flag("rhythm")&&!flag("rhythm_holds")&&obs_data_get_int(d,"reference_bpm")>0));
+  visible("reference_bpm",flag("rhythm")&&!flag("rhythm_holds")&&!flag("chart_clock"));
+  visible("chart_age_ms",flag("chart_clock"));
+  visible("subdivision",flag("chart_clock")||flag("map_view")||(flag("rhythm")&&!flag("rhythm_holds")&&obs_data_get_int(d,"reference_bpm")>0));
   visible("tablet_path",flag("tablet"));visible("tablet_height",flag("tablet"));
   const bool panel=str("beatmap_artwork_mode")!="off"&&!str("beatmap_artwork_mode").empty();
   const bool art=panel||flag("beatmap_artwork_full_theme")||flag("beatmap_artwork_palette")||flag("beatmap_artwork_backdrop");
-  const bool telemetry=art||flag("tosu")||flag("map_view")||flag("reaction_feed")||flag("practice_attempts");
+  const bool telemetry=art||flag("tosu")||flag("map_view")||flag("reaction_feed")||flag("practice_attempts")||flag("chart_clock");
   visible("beatmap_artwork_height",panel);
   visible("beatmap_artwork_strength",art);
   visible("beatmap_artwork_palette",!flag("beatmap_artwork_full_theme"));
@@ -2884,7 +2940,7 @@ obs_properties_t* props(void* data){
   auto* bpm=obs_properties_add_int(p,"reference_bpm","Reference BPM (0 = off)",0,400,1);
   obs_property_set_long_description(bpm,"Optional visual grid anchored to the first recorded tap after reset. Not synchronized to game audio; offsets are not game judgments. Nonzero values below 30 are treated as 30 BPM.");
   auto* subdivisions=obs_properties_add_list(p,"subdivision","Grid subdivisions per beat",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_INT);
-  for(int n:{1,2,3,4,6,8})obs_property_list_add_int(subdivisions,std::to_string(n).c_str(),n);
+  for(int n:{1,2,3,4,5,6,7,8})obs_property_list_add_int(subdivisions,std::to_string(n).c_str(),n);
   p=group(root,"analytics_group","Linked input analytics");
   auto* analytics=obs_properties_add_list(p,"analytics_preset","Analytics profile",OBS_COMBO_TYPE_LIST,OBS_COMBO_FORMAT_STRING);
   obs_property_list_add_string(analytics,"Standard (original defaults)","standard");
@@ -2899,6 +2955,10 @@ obs_properties_t* props(void* data){
   obs_properties_add_int_slider(p,"analytics_cadence","Custom same-lane maximum gap (ms)",100,2000,10);
   obs_properties_add_int_slider(p,"analytics_stream_gap","Custom stream maximum gap (ms)",50,1000,10);
   obs_properties_add_int_slider(p,"analytics_stream_min","Custom minimum stream groups",3,16,1);
+  auto* chart_clock=obs_properties_add_bool(p,"chart_clock","Chart clock estimate (optional)");
+  obs_property_set_long_description(chart_clock,"Separate chart-aware grouping and grid estimates. Requires explicit sample-age assumption; delayed or unknown telemetry abstains. Original physical analytics and practice totals never change. With the rhythm timeline enabled this shows only confidence-bounded chart ticks, not the manual reference grid.");
+  auto* chart_age=obs_properties_add_int(p,"chart_age_ms","Assumed maximum sample age (ms; 0 = unknown)",0,1000,1);
+  obs_property_set_long_description(chart_age,"Conditional assumption about total provider sample age at receipt, not measured network delay. Use 0 if unknown. Smaller values require independently measured evidence; they do not make the game clock more accurate.");
   auto* practice=obs_properties_add_bool(p,"practice_attempts","Track beatmap attempts in practice statistics");
   obs_property_set_long_description(practice,"Uses the local telemetry provider for observed attempt boundaries. Resets only attempt metrics, never the session. In-memory records require observed start/results and no known capture gap; not official scores.");
 
@@ -2941,7 +3001,7 @@ obs_properties_t* props(void* data){
   obs_properties_add_button2(p,"reload_svg","Reload SVG artwork",reload_art_button,data);
   obs_properties_add_button2(root,"reset","Reset statistics",reset_button,data);
   obs_property_set_long_description(preset,"Loads editable input layout. Specialized presets also set recommended appearance and effects unless Layout only is enabled.");
-  wire_context(root,{"keys","positions","columns","show_keys","trail_height","trail_fx","animation","graph","rhythm","rhythm_holds","reference_bpm","tablet","tosu","reaction_feed","practice_attempts","map_view","beatmap_artwork_mode","beatmap_artwork_full_theme","beatmap_artwork_palette","beatmap_artwork_backdrop","telemetry_provider"});
+  wire_context(root,{"keys","positions","columns","show_keys","trail_height","trail_fx","animation","graph","rhythm","rhythm_holds","reference_bpm","tablet","tosu","reaction_feed","practice_attempts","chart_clock","map_view","beatmap_artwork_mode","beatmap_artwork_full_theme","beatmap_artwork_palette","beatmap_artwork_backdrop","telemetry_provider"});
   return root;
 }
 // The property dialog owns its own selected UUID. Refresh uses that
@@ -3191,7 +3251,11 @@ bool async_ready(Overlay& o,jkps::Time now){
 // Both call sites hold the source mutex. The graphics callback remains
 // the sole upload/acceptance owner; a tick can only submit detached work.
 bool dispatch_raster(Overlay& o,jkps::Time now,bool from_tick){
-  if(!o.dirty||!o.pacer.can_submit(now,o.urgent))return true;
+  if(!o.dirty)return true;
+  if(!o.pacer.can_submit(now,o.urgent)){
+    if(o.profile&&!o.urgent&&o.pacer.deadline_defers(now))++o.profile->deadline_skips;
+    return true;
+  }
   bool submitted=false;
   try{
     const auto serial=o.pacer.submitted(now);
@@ -3231,10 +3295,10 @@ void tick(void* data,float){
   if(o.hud){hud_tick(o);return;}
   jkps::Time now=clock_ms();bool showing=obs_source_showing(o.source);
   if(!showing){
-    if(o.visible){o.unregister_feed();o.linked_feed.reset();o.linked_state={};o.linked_live=false;o.tosu_poller.configure(false,o.cfg.telemetry_port(),o.cfg.telemetry_provider,o.cfg.map_view);o.telemetry.reset();o.practice.observe({},now);o.practice_seen.reset();o.practice.gap();o.practice_view=o.practice.view();o.telemetry_health={};o.health_sample_at=-1;o.reactions.reset();o.game_reaction={};o.clear_beatmap_art();o.visible=false;o.configure_capture();o.retire_raster();}
+    if(o.visible){o.unregister_feed();o.linked_feed.reset();o.linked_state={};o.linked_live=false;o.tosu_poller.configure(false,o.cfg.telemetry_port(),o.cfg.telemetry_provider,o.cfg.needs_map_timing());o.telemetry.reset();o.clock_bridge.reset();o.chart_view.reset();o.practice.observe({},now);o.practice_seen.reset();o.practice.gap();o.practice_view=o.practice.view();o.telemetry_health={};o.health_sample_at=-1;o.reactions.reset();o.game_reaction={};o.clear_beatmap_art();o.visible=false;o.configure_capture();o.retire_raster();}
     return;
   }
-  if(!o.visible){o.visible=true;o.companion_since=now;o.register_feed();o.configure_capture();o.tosu_poller.configure(o.cfg.needs_telemetry(),o.cfg.telemetry_port(),o.cfg.telemetry_provider,o.cfg.map_view);}
+  if(!o.visible){o.visible=true;o.companion_since=now;o.register_feed();o.configure_capture();o.tosu_poller.configure(o.cfg.needs_telemetry(),o.cfg.telemetry_port(),o.cfg.telemetry_provider,o.cfg.needs_map_timing());}
   if(o.companion&&!o.cfg.companion_link.empty()){
     o.linked_feed=lookup_feed(o.cfg.companion_link);
     const bool previously_live=o.linked_live;
@@ -3265,9 +3329,12 @@ void tick(void* data,float){
     schedule_companion(o,active,pointer,latest,now);
     finish_raster_tick(o,now);return;
   }
+  TelemetryReceipt chart_receipt;bool chart_refresh=false;
   if(o.cfg.needs_telemetry()){
-    auto next=o.tosu_poller.shared_snapshot();
+    if(o.cfg.chart_clock)chart_receipt=o.tosu_poller.receipt();
+    auto next=o.cfg.chart_clock?chart_receipt.snapshot:o.tosu_poller.shared_snapshot();
     if(next!=o.telemetry){
+      chart_refresh=true;
       if((!o.companion||o.cfg.needs_art())&&
          (bool(next)!=bool(o.telemetry)||(next&&o.telemetry&&(next->art_key!=o.telemetry->art_key||next->continuity!=o.telemetry->continuity))))o.retire_raster();
       o.telemetry=std::move(next);
@@ -3330,12 +3397,14 @@ void tick(void* data,float){
       (o.capture_status.keyboard_ready&&!status.keyboard_ready)||
       (o.capture_status.pad_ready&&!status.pad_ready)||
       (o.capture_status.keyboard_session&&o.capture_status.keyboard_session!=status.keyboard_session)||
-      (o.capture_status.pad_session&&o.capture_status.pad_session!=status.pad_session)))o.practice.gap();
+      (o.capture_status.pad_session&&o.capture_status.pad_session!=status.pad_session))){
+    o.practice.gap();if(o.cfg.chart_clock){o.clock_bridge.capture_gap(now);chart_refresh=true;}
+  }
   o.capture_status=status;
   // Drain the captured batch into the previous observed attempt first.
   // The provider observation is not an exact game-start timestamp.
   apply_capture(o.model,events,o.reset_boundary,[&](size_t lane,jkps::Time at,bool seed){
-    if(!o.companion){if(seed)o.practice.gap();else o.practice.press(lane,at);}
+    if(!o.companion){if(seed){o.practice.gap();if(o.cfg.chart_clock){o.clock_bridge.capture_gap(at);chart_refresh=true;}}else o.practice.press(lane,at);}
   });
   now=clock_ms();
   bool changed=!events.events.empty();if(changed)o.urgent=true;o.model.advance(now,o.cfg.duration);
@@ -3364,6 +3433,21 @@ void tick(void* data,float){
   }
   auto practice=o.practice.view();
   if(practice!=o.practice_view){o.practice_view=practice;o.hud_changed=true;}
+  if(o.cfg.chart_clock&&(chart_refresh||changed||!o.chart_view||
+     chart_receipt.map_received_ms!=o.chart_seen_at||chart_receipt.clock_epoch!=o.chart_seen_epoch||
+     (o.chart_view->state!=ChartClockState::Waiting&&chart_receipt.map_received_ms>=0&&now-chart_receipt.map_received_ms>500))){
+    o.chart_seen_at=chart_receipt.map_received_ms;o.chart_seen_epoch=chart_receipt.clock_epoch;
+    auto view=o.clock_bridge.view(chart_receipt,now,true,o.cfg.chart_age_ms,o.cfg.subdivision,
+      o.model.rhythm,o.model.keys.size(),o.cfg.analytics_policy);
+    if(!o.chart_view||view!=*o.chart_view){
+      const bool retired_grid=o.chart_view&&o.chart_view->tick_count&&!view.tick_count;
+      o.chart_view=std::make_shared<const ChartClockView>(std::move(view));o.hud_changed=true;
+      if(o.cfg.rhythm&&!o.cfg.rhythm_holds){
+        o.dirty=true;
+        if(retired_grid)o.retire_raster(); // never consume a pre-gap chart grid
+      }
+    }
+  }
   if(changed)o.hud_changed=true;
   publish_feed(o,now);
   // Release transitions also need a repaint even when the total is unchanged.
@@ -3378,7 +3462,7 @@ void tick(void* data,float){
       (std::any_of(o.model.keys.begin(),o.model.keys.end(),[](auto& k){return k.down;})||
        (o.model.last_hold_edge>=0&&o.last_draw<=o.model.last_hold_edge+o.cfg.rhythm_seconds*1000+100)):
       (o.model.rhythm.last>=0&&(o.last_draw<=o.model.rhythm.last+o.cfg.rhythm_seconds*1000+100 ||
-       (o.cfg.reference_bpm>0 && o.model.rhythm.anchor>=0))));
+       ((o.cfg.reference_bpm>0||o.cfg.chart_clock) && o.model.rhythm.anchor>=0))));
   bool key_motion=o.cfg.show_keys && o.cfg.animation_strength>0 && o.cfg.animation!="none" &&
     std::any_of(o.model.keys.begin(),o.model.keys.end(),[&](const auto& k){
       auto edge=press_pulse_animation(o.cfg.animation)?k.pressed_at:std::max(k.pressed_at,k.released_at);
@@ -3410,7 +3494,8 @@ void render(void* data,gs_effect_t*){
   }
   if(!o.texture)return;
   bool uploaded_worker=false;
-  const auto now=clock_ms();o.last_render_callback=now;
+  const auto now=clock_ms();o.last_render_callback=now;o.pacer.observe_render(now);
+  if(o.profile&&o.pacer.deadline_ready(now))++o.profile->deadline_ready;
   bool async_mode=async_ready(o,now);
   auto fallback=[&]{
     o.retire_raster();o.pacer.fallback(now);async_mode=false;
@@ -3420,7 +3505,7 @@ void render(void* data,gs_effect_t*){
       if(ready->failed||ready->width!=o.w||ready->height!=o.h){
         o.async_faulted=true;o.retire_raster();async_mode=false;
         blog(LOG_WARNING,"[jkps-overlay] asynchronous raster failed; using synchronous renderer");
-      }else if(!o.pacer.accept(ready->serial,ready->submitted_at,now,ready->paint_us)){
+      }else if(!o.pacer.accept(ready->serial,ready->submitted_at,now,ready->paint_us,ready->ready_at)){
         if(o.profile)++o.profile->stale_frames;
         fallback();
       }else{
@@ -3433,6 +3518,10 @@ void render(void* data,gs_effect_t*){
           o.profile->upload.add(std::chrono::duration<double,std::micro>(Clock::now()-start).count());
           o.profile->worker_paint.add(ready->paint_us);
           o.profile->frame_age.add(1000.*(now-ready->submitted_at));
+          if(ready->ready_at>=ready->submitted_at&&ready->ready_at<=now){
+            o.profile->worker_service.add(1000.*(ready->ready_at-ready->submitted_at));
+            o.profile->ready_age.add(1000.*(now-ready->ready_at));
+          }
           if(ready->model_time>0&&now>=ready->model_time)o.profile->model_age.add(1000.*(now-ready->model_time));
           ++o.profile->worker_frames;++o.profile->redraws;
           o.profile->deck_hits+=ready->deck_hits;o.profile->deck_builds+=ready->deck_builds;
@@ -3449,7 +3538,10 @@ void render(void* data,gs_effect_t*){
     }
     if(async_mode&&o.dirty&&o.pacer.can_submit(now,o.urgent)){
       if(!dispatch_raster(o,now,false))async_mode=false;
-    }else if(async_mode&&o.dirty&&o.profile)++o.profile->paced_frames;
+    }else if(async_mode&&o.dirty&&o.profile){
+      ++o.profile->paced_frames;
+      if(!o.urgent&&o.pacer.deadline_defers(now))++o.profile->deadline_skips;
+    }
   }
   if(o.dirty&&!async_mode){
     const auto paint_started=o.profile?Clock::now():Clock::time_point{};

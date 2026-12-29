@@ -90,9 +90,17 @@ int main(){
   auto retained=poller.shared_snapshot();
   check(retained&&retained->combo==42,"immutable shared telemetry publication");
   const auto epoch=retained->continuity;
+  const auto receipt=poller.receipt();
+  check(receipt.snapshot==retained&&receipt.received_ms>=receipt.map_received_ms&&receipt.map_received_ms>=0,
+    "receipt is atomic with semantic snapshot and records distinct map sample");
+  std::this_thread::sleep_for(300ms);
+  const auto duplicate_receipt=poller.receipt();
+  check(duplicate_receipt.snapshot==retained&&duplicate_receipt.received_ms>=receipt.received_ms&&
+    duplicate_receipt.map_received_ms<=receipt.map_received_ms,"duplicate packets never refresh map-time observation");
   check(epoch!=0,"published telemetry has a continuity epoch");
   server.set_body("invalid");
   for(int i=0;i<75&&poller.snapshot();++i)std::this_thread::sleep_for(20ms);
+  check(!poller.receipt().snapshot&&poller.receipt().map_received_ms==-1,"gap clears timing receipt");
   check(!poller.shared_snapshot()&&retained->combo==42&&retained->continuity==epoch,"data gap retires current publication without mutating retained readers");
   check(poller.health().phase==TelemetryPhase::Waiting&&poller.health().retry_ms==1000,"first failed cycle uses one-second retry");
   for(int i=0;i<150&&poller.health().retry_ms<2000;++i)std::this_thread::sleep_for(20ms);

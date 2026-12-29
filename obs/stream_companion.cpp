@@ -1,4 +1,5 @@
 #include "stream_companion.hpp"
+#include "input_clock.hpp"
 #include <boost/asio.hpp>
 #include <boost/beast.hpp>
 #include <QJsonDocument>
@@ -19,7 +20,8 @@ void clear_play(TosuSnapshot& s){
   s.misses.reset();s.slider_breaks.reset();s.in_break.reset();s.accuracy.reset();s.combo.reset();s.pp.reset();s.ur.reset();s.progress.reset();s.errors.clear();s.map_time_ms.reset();
 }
 }
-std::optional<TosuSnapshot> ScTokens::apply(std::string_view message){
+std::optional<TosuSnapshot> ScTokens::apply(std::string_view message,bool* fresh_time){
+  if(fresh_time)*fresh_time=false;
   if(message.size()>2*1024*1024)return {};
   QJsonParseError err;auto doc=QJsonDocument::fromJson(QByteArray(message.data(),qsizetype(message.size())),&err);
   if(err.error!=QJsonParseError::NoError||!doc.isObject())return {};
@@ -59,6 +61,7 @@ std::optional<TosuSnapshot> ScTokens::apply(std::string_view message){
     auto next=numeric(j.value("time"),-600,100000);
     if(next&&time&&*next<*time-.5)clear_play(s);
     time=next;
+    if(fresh_time)*fresh_time=bool(next);
   }
   if(j.contains("totaltime"))total_time=numeric(j.value("totaltime"),1,100000000);
   auto string=[&](const char* key,std::string& target){
@@ -130,7 +133,7 @@ std::optional<TosuSnapshot> ScTokens::apply(std::string_view message){
 namespace {
 void run_local_websocket(int port,const std::string& route,const std::string& subscription,
                          bool full_state,const std::function<bool()>& cancelled,
-                         const std::function<bool(std::string_view)>& consume){
+                         const std::function<bool(std::string_view,int64_t)>& consume){
   if(port<1||port>65535||cancelled())return;
   namespace asio=boost::asio;namespace beast=boost::beast;namespace ws=beast::websocket;
   using tcp=asio::ip::tcp;using Error=boost::system::error_code;
@@ -150,8 +153,9 @@ void run_local_websocket(int port,const std::string& route,const std::string& su
     socket.async_read(buffer,[&](Error ec,size_t){
       if(failed(ec))return;
       if(!socket.got_text()){done=true;return;}
+      const auto received=input_clock_ms();
       auto raw=beast::buffers_to_string(buffer.data());buffer.consume(buffer.size());
-      if(!consume(raw)){done=true;return;}
+      if(!consume(raw,received)){done=true;return;}
       last_message=Clock::now();read();
     });
   };
@@ -179,26 +183,26 @@ void run_local_websocket(int port,const std::string& route,const std::string& su
 }
 }
 void run_sc_session(int port,bool include_map,const std::function<bool()>& cancelled,
-                    const std::function<void(std::optional<TosuSnapshot>)>& publish){
+                    const TelemetryPublish& publish){
   ScTokens tokens;
   std::string subscription=R"(["status","osuIsRunning","gameMode","mapid","titleRoman","artistRoman","diffName","creator","mStars","maxCombo","backgroundImageLocation","acc","combo","currentMaxCombo","score","c300","c100","c50","geki","katsu","miss","sliderBreaks","isBreakTime","ppIfMapEndsNow","unstableRate","hitErrors","time","totaltime","currentBpm","mods"])";
   if(include_map){subscription.pop_back();subscription+=",\"mapTimingPoints\",\"mapStrains\"]";}
   run_local_websocket(port,"/tokens?bulkUpdates=MainPipeline,LiveTokens&updatesPerSecond=15",subscription,false,cancelled,
-    [&](std::string_view raw){
-      auto snapshot=tokens.apply(raw);
+    [&](std::string_view raw,int64_t received){
+      bool fresh=false;auto snapshot=tokens.apply(raw,&fresh);
       if(snapshot)snapshot->transport=TelemetryTransport::StreamCompanion;
-      publish(std::move(snapshot));return true;
+      publish(std::move(snapshot),received,fresh);return true;
     });
-  publish(std::nullopt);
+  publish(std::nullopt,-1,false);
 }
 void run_tosu_session(int port,const std::function<bool()>& include_map,const std::function<bool()>& cancelled,
-                      const std::function<void(std::optional<TosuSnapshot>)>& publish){
-  run_local_websocket(port,"/websocket/v2","",true,cancelled,[&](std::string_view raw){
+                      const TelemetryPublish& publish){
+  run_local_websocket(port,"/websocket/v2","",true,cancelled,[&](std::string_view raw,int64_t received){
     auto next=parse_tosu(raw,include_map());
     if(!next)return false;
     next->transport=TelemetryTransport::WebSocket;
-    publish(std::move(next));return true;
+    publish(std::move(next),received,true);return true;
   });
-  publish(std::nullopt);
+  publish(std::nullopt,-1,false);
 }
 }

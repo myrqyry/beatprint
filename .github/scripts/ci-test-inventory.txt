@@ -1,3 +1,5 @@
+jkps-clock-bridge
+jkps-clock-evidence
 jkps-model
 jkps-render-perf
 jkps-render-pacer
@@ -40,6 +42,7 @@ jkps-shared-capture
 jkps-linked-hud
 jkps-appbridge-obs
 jkps-sc-obs
+jkps-chart-clock-obs
 jkps-tosu-ws-obs
 jkps-rhythm-setup
 jkps-editor

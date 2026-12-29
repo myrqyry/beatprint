@@ -86,7 +86,7 @@ preset. Drums show stick strikes, guitar uses named fret/strum roles,
 and arcade shows fingertip button contact. These gestures use actual
 captured edges; the Workshop simulates them for preview only. To see
 the specialized gestures, leave individual fingers and aiming off.
-The standard Clone Hero layout now shows a guitar prop; editing
+The standard Clone Hero layout shows a guitar prop; editing
 its labels or grid geometry returns to the layout-preserving compact
 deck. Drum pads include detailed rims and mounting accents.
 To play the circular Taiko drum, load a Taiko preset or link to
@@ -232,6 +232,9 @@ use physical input, not game judgments; the parent reset clears
 both. The sensitive estimator uses a fixed 2.5-second lookback,
 independent of the selected profile.
 
+For chart-relative input grouping and uncertainty-bounded grid bands, enable
+**Chart clock estimate (optional)** on the parent, then select **Chart clock / calibrated input estimate** in a linked HUD. See [setup and limitations](CLOCK-CALIBRATION.md); the sample-age bound is an assumption, not a measurement.
+
 Choose **Practice statistics** for separate session and attempt
 counts, rolling speed peaks, and observed lane-switch percentage.
 Enable **Track beatmap attempts in practice statistics** on the
@@ -262,14 +265,14 @@ layout group. Leave the visibility eye enabled in the active scene.
 Reset statistics on the parent to reset all linked views. Configure
 game telemetry, beatmap details, tablet and artwork on the parent;
 linked sources do not open independent devices or connections.
-If the parent is hidden or deleted, the linked panel shows unavailable.
+If the parent is hidden or deleted, the linked panel shows unavailable. In Linked HUD Properties, use **Refresh data sources** to update the available Overlay list after adding, renaming or removing a parent. Select the intended Data source and apply the properties. The status text distinguishes missing, unselected, hidden and visible parents; refresh alone does not create sources, change scenes or prove that telemetry is ready.
 
 ## 5. Optional osu! integration
 
 Run tosu or StreamCompanion separately (see provider documentation).
 For overlay metrics, enable the telemetry panel, map or artwork options
 and choose the provider. Default ports are 24050 and 20727 respectively.
-JKPS never reads game memory directly or modifies the game.
+Beatprint never reads game memory directly or modifies the game.
 Tosu prefers its persistent v2 WebSocket, with HTTP fallback for
 unsupported or failed streams. StreamCompanion uses its token
 WebSocket. Failed acquisition cycles retry after 1, 2, 4 and then

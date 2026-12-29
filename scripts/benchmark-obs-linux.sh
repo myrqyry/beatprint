@@ -10,7 +10,7 @@ for binary in jkps-capture-test jkps-render-perf-test jkps-obs-test jkps-overlay
   test -f "$build/obs/$binary" || { echo "Missing built artifact: $binary" >&2; exit 1; }
 done
 command -v xvfb-run >/dev/null
-unset JKPS_ASYNC_OVERLAY JKPS_ASYNC_COMPANION JKPS_DISABLE_TEXT_CACHE JKPS_RENDER_PROFILE
+unset JKPS_ASYNC_OVERLAY JKPS_ASYNC_COMPANION JKPS_DISABLE_TEXT_CACHE JKPS_RENDER_PROFILE JKPS_DEADLINE_RASTER
 export JKPS_BENCH_ISOLATED=1 LIBGL_ALWAYS_SOFTWARE=1
 {
   date -Iseconds

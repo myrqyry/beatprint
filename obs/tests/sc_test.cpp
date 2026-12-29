@@ -24,6 +24,11 @@ int main(){
   check(!split.apply(R"({"combo":2})"),"wait for a fresh valid status");
   initial=split.apply(R"({"status":1})");
   check(initial && !initial->playing && !initial->combo && initial->title.empty(),"invalid status clears old metadata");
+  ScTokens clock;
+  bool fresh=false;
+  check(clock.apply(R"({"status":2,"time":10})",&fresh)&&fresh,"explicit time token establishes observation");
+  check(clock.apply(R"({"combo":2})",&fresh)&&!fresh,"cached time is not a new observation");
+  check(clock.apply(R"({"time":"bad"})",&fresh)&&!fresh,"malformed time never refreshes");
   ScTokens tokens;
   check(!tokens.apply(R"({"combo":9})"),"wait for initial status");
   auto t=tokens.apply(R"({"status":2,"mapid":12,"titleRoman":"Song","artistRoman":"Artist","acc":98.5,"combo":42,"ppIfMapEndsNow":123,"unstableRate":90,"hitErrors":[-20,15],"time":10,"totaltime":40000,"currentBpm":180,"mods":"HD"})");

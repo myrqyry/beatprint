@@ -4,10 +4,9 @@ Derived from the supplied 100-item JKPS architecture assessment. This
 is an engineering shortlist, not a claim that all proposed features or
 performance figures are validated. Earlier dated checkpoints describe
 the state at their original implementation; later sections supersede
-those limitations where explicitly noted. The active repository is Rhythm
-Workshop; the legacy SFML application is retired.
+those limitations where explicitly noted. The native project is branded Beatprint. The legacy SFML application is retained separately in the public JKPS fork.
 
-## Current checkpoint
+## December 4–5 checkpoint
 
 Implementation revision `248215f`: 43/43 configured tests passed.
 The December 4–5 series completed direct-buffer raster handoff,
@@ -20,7 +19,7 @@ telemetry panels. The benchmark results are recorded chronologically
 in [PERFORMANCE.md](PERFORMANCE.md); no general gameplay performance
 guarantee follows from those isolated measurements.
 
-Next work: per-lane rhythm analytics, chord and burst statistics,
+At that checkpoint, planned work included per-lane rhythm analytics, chord and burst statistics,
 provider-supported configurable reactions, remaining input-device
 and platform qualification, and live OBS/game/encoder contention
 measurements. Cross-visit artwork caching still requires verified
@@ -673,3 +672,21 @@ channel status, signed net counts, total travel and freshness-gated
 packet rate. This provides live calibration observations without
 opening another device. Automatic capability detection, guided
 calibration and physical encoder qualification remain open.
+
+
+### December 29 — conditional chart clock and deadline-aware raster research
+
+Implemented separate transport receipt provenance and opt-in chart
+calibration. The physical-input profile, KPS, holds and attempt records
+remain unchanged. Chart grouping is restricted to the covered stable
+tempo segment; grid offsets are uncertainty-bounded and never assigned
+to provider judgments. The latency assumption is explicitly configurable
+and not asserted for real providers. See [clock calibration](CLOCK-CALIBRATION.md).
+The original unconditional phase-lock claim was falsified by delay/phase
+aliasing. Live provider age qualification and exact event-to-note timing
+remain open.
+
+Optional `JKPS_DEADLINE_RASTER=1` uses measured local render cadence and
+worker-ready service time, preserving urgent dispatch, generation safety,
+watchdog, and synchronous defaults. It is experimental; comparative
+benchmarks may show regressions or no advantage, and must govern promotion.

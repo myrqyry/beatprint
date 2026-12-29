@@ -21,7 +21,7 @@ with X11 and matching OBS 32/libobs/frontend API and Qt 6 SDKs.
 The installed module is still `jkps-overlay/bin/64bit/jkps-overlay.so`;
 the standalone executable is staged in `jkps-tools/`. The
 [packaging script](../scripts/package-obs-linux.sh) creates a
-host-compatible archive and checksums, not a universal Linux binary.
+host-compatible archive and checksums, not a universal Linux binary. The shared CI caller checks the same installed module, workshop executable and three license notices, then stages a module-only archive with corresponding source. The local packaging script includes the workshop. Existing jkps.* source IDs and package paths are compatibility contracts, not the display name.
 
 ## Source ownership and runtime
 

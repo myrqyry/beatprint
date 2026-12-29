@@ -1,4 +1,5 @@
 #include "appbridge_telemetry.hpp"
+#include "input_clock.hpp"
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <algorithm>
@@ -86,13 +87,13 @@ struct Endpoint {
 struct Seen {std::string session;int mode;uint64_t seq,source;};
 }
 void run_appbridge_session(const std::function<bool()>& cancelled,
-                  const std::function<void(std::optional<TosuSnapshot>)>& publish){
+                  const TelemetryPublish& publish){
   Endpoint endpoint;if(!endpoint.open())return;
   std::list<Seen> seen;std::string active;
-  auto last=Clock::now();publish({});
+  auto last=Clock::now();publish({},-1,false);
   while(!cancelled()){
     auto now=Clock::now();
-    if(!active.empty()&&now-last>=std::chrono::milliseconds(1500)){active.clear();publish({});}
+    if(!active.empty()&&now-last>=std::chrono::milliseconds(1500)){active.clear();publish({},-1,false);}
     pollfd descriptor{endpoint.fd,POLLIN,0};
     const int ready=::poll(&descriptor,1,100);
     if(ready<0){if(errno==EINTR)continue;return;}
@@ -101,6 +102,7 @@ void run_appbridge_session(const std::function<bool()>& cancelled,
     char buffer[4097];
     const auto size=::recv(endpoint.fd,buffer,sizeof(buffer),MSG_DONTWAIT);
     if(size<0){if(errno==EINTR||errno==EAGAIN||errno==EWOULDBLOCK)continue;return;}
+    const auto received=input_clock_ms();
     auto next=parse_appbridge(std::string_view(buffer,size_t(size)));if(!next)continue;
     const auto& native=*next->native;
     auto previous=std::find_if(seen.begin(),seen.end(),[&](const Seen& s){return s.session==native.session;});
@@ -111,7 +113,7 @@ void run_appbridge_session(const std::function<bool()>& cancelled,
     if(previous!=seen.end())seen.erase(previous);
     seen.push_back({native.session,next->context.mode,native.sequence,native.source_ns});
     if(seen.size()>32)seen.pop_front();
-    active=native.session;last=Clock::now();publish(std::move(next));
+    active=native.session;last=Clock::now();publish(std::move(next),received,true);
   }
 }
 }

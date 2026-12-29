@@ -5,6 +5,8 @@
 #include <vector>
 #include <memory>
 #include <cmath>
+#include <functional>
+#include <cstdint>
 #include "beatmap_view.hpp"
 #include "director_policy.hpp"
 namespace jkps {
@@ -58,6 +60,14 @@ struct TosuSnapshot {
   std::vector<MapStrain> strain;
   bool operator==(const TosuSnapshot&)const=default;
 };
+// Transport observation metadata is deliberately separate from the
+// semantic snapshot: receiving a duplicate must not repaint every HUD.
+struct TelemetryReceipt {
+  std::shared_ptr<const TosuSnapshot> snapshot;
+  int64_t received_ms=-1,map_received_ms=-1;
+  uint64_t clock_epoch=0;
+};
+using TelemetryPublish=std::function<void(std::optional<TosuSnapshot>,int64_t,bool)>;
 std::optional<TosuSnapshot> parse_tosu(std::string_view json,bool include_map=true);
 std::optional<TosuSnapshot> fetch_tosu(int port,bool include_map=true);
 enum class TelemetryProvider { Tosu, StreamCompanion, AppBridge };
@@ -80,5 +90,6 @@ public:
   std::shared_ptr<const TosuSnapshot> shared_snapshot()const;
   std::optional<TosuSnapshot> snapshot()const;
   TelemetryHealth health()const;
+  TelemetryReceipt receipt()const;
 };
 }

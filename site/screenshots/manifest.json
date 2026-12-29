@@ -1,0 +1,72 @@
+{
+  "native_source_sha256": "1383b5dee3a3b6e26e8579cd0322e8a7b8dcc6c75d8cbebe9d394421ae34016e",
+  "probe_sha256": "4d9f0ad8b75b8dc15b35b3837f711990443e99fa6e6b86d528889e4abea1a792",
+  "fixture_sha256": "860260e42638769542316102b90ca67fa6325a0911f6e9317d9d61f687fbe271",
+  "obs_version": "32.2.0",
+  "module_sha256": "8e17de48f6a715d828415f5b87c04ca9c87cd9ba51438751ba663bef64218843",
+  "theme": "com.myrqyry.Colorway.Neumorphic.Osaka-jade.Perceptual",
+  "capture_mode": "native OBS desktop in isolated Xvfb, original backdrop, synthetic XTest input and local SC fixture",
+  "receipt": "PASS",
+  "screenshots": [
+    {
+      "file": "character-workshop.png",
+      "width": 910,
+      "height": 660,
+      "sha256": "2e7ecfe780bc5c88d158b7c53d1ac65fc02b7ba45d95f9f0b5945faf1fe0b8b1"
+    },
+    {
+      "file": "chart-clock.png",
+      "width": 1530,
+      "height": 900,
+      "sha256": "0f8782c00edca2d208ceaed1383aa41f51ea76d1fc269ce026506da4e2262867"
+    },
+    {
+      "file": "companions.png",
+      "width": 1530,
+      "height": 900,
+      "sha256": "d3039346dd3430295e152e3b2c6cb474ac8dea54d5f588ea125ee6d211ee7051"
+    },
+    {
+      "file": "layout-editor.png",
+      "width": 800,
+      "height": 500,
+      "sha256": "1a3ef289061b5fa82e0ef332541816c196f525a0bd9ca146a33c0d0a12e4f28a"
+    },
+    {
+      "file": "linked-hud.png",
+      "width": 640,
+      "height": 500,
+      "sha256": "9fe7f597dcc441a8175f3d796980f7fd5e30afd8078b563ab7185321b004d6fa"
+    },
+    {
+      "file": "overlay-properties.png",
+      "width": 920,
+      "height": 760,
+      "sha256": "fd5c51a6fac104389dc09e9e38b07fa33e0039326b782aa10037001d397c5f89"
+    },
+    {
+      "file": "overview-idle.png",
+      "width": 1530,
+      "height": 900,
+      "sha256": "96552a404b50bc949842d807b2c5dde93e0453ea3238423bc2ea8b54873fbb78"
+    },
+    {
+      "file": "practice.png",
+      "width": 1530,
+      "height": 900,
+      "sha256": "44091f8978da149a01b806c512eb53b57eda3795475563734fe8bd663df07374"
+    },
+    {
+      "file": "scene-director.png",
+      "width": 690,
+      "height": 480,
+      "sha256": "f38adb910574d2701484e9158218ed59f3d341694978e7fb46e464e7049ac531"
+    },
+    {
+      "file": "studio.png",
+      "width": 1530,
+      "height": 900,
+      "sha256": "3abf35ceff08710ca0a397d40642ab9479528a1870a4d1334c50aede0daa3021"
+    }
+  ]
+}

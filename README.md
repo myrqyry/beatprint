@@ -7,9 +7,21 @@ The original SFML application is preserved in
 the [public JKPS fork](https://github.com/myrqyry/JKPS) and its history;
 this repository builds only the native tools.
 
+[**Explore the visual user guide →**](https://myrqyry.github.io/beatprint/) · [Quick start](docs/QUICKSTART.md) · [Build and install](#linux-installation)
+
+[![Beatprint session overview in OBS](site/screenshots/studio.png)](https://myrqyry.github.io/beatprint/)
+
+Actual OBS 32.2.0 with Colorway Osaka Jade: original demo backdrop, synthetic X11 presses, local simulated telemetry, native overlay, linked panels and animated Companion. No personal OBS profile is used.
+
+| Chart context | Character creation | Visual layout |
+| --- | --- | --- |
+| [![Chart lab](site/screenshots/chart-clock.png)](site/screenshots/chart-clock.png) | [![Character Workshop](site/screenshots/character-workshop.png)](site/screenshots/character-workshop.png) | [![Visual layout editor](site/screenshots/layout-editor.png)](site/screenshots/layout-editor.png) |
+
+The [showcase capture procedure](docs/SHOWCASE.md) explains how to refresh the screenshots; [the user guide](https://myrqyry.github.io/beatprint/#guide) walks through seven practical lessons.
+
 ## Native tools
 
-- **Overlay and Linked HUD:** twenty-eight independently placeable panel types,
+- **Overlay and Linked HUD:** twenty-nine independently placeable panel types,
   including score/judgments, beatmap metadata, recent timing, connection
   health, input balance, chord activity, bursts, lane hold/cadence statistics
   stream activity, rhythm consistency and a spatial input activity map. A visible data-only parent shares capture, model, telemetry and
@@ -24,9 +36,7 @@ this repository builds only the native tools.
   raster workers with prewarming and tick-first dispatch, experimental
   shared lanes, indexed text layouts, settled keycap caching and adaptive
   Companion idle cadence.
-- **Qualification:** 43/43 configured Linux native tests passed at the
-  December 14 branding checkpoint (OBS 32.2.0). Synthetic input and loopback
-  provider tests are not live osu! or hardware latency qualification.
+- **Qualification:** see the revision-specific [CI and local evidence](docs/PERFORMANCE.md#current-verification-reference). Synthetic input and loopback provider tests are not live osu! or hardware latency qualification.
 
 See the [engineering roadmap](docs/ENGINE-ROADMAP.md) for implemented
 and remaining audit items and [performance evidence](docs/PERFORMANCE.md)
@@ -45,7 +55,7 @@ compatibility with existing scenes and integrations.
 
 ### Continuous integration
 
-[Native OBS qualification](https://github.com/myrqyry/beatprint/actions/workflows/ci.yml) uses the pinned shared [obs-plugin-ci](https://github.com/myrqyry/obs-plugin-ci) engine. The Linux OBS 32.2.0 job requires all 45 named CTests, verifies the staged module and notices, and tests the archived module in isolated OBS. The job produces module-only test artifacts with corresponding source; the standalone Character Workshop is built but is not included in those CI artifacts. These are test packages, not published releases.
+[Native OBS qualification](https://github.com/myrqyry/beatprint/actions/workflows/ci.yml) uses the pinned shared [obs-plugin-ci](https://github.com/myrqyry/obs-plugin-ci) engine at `52104c0f51e8c20f41475a10368cd5f61aed5fcc`. The Linux OBS 32.2.0 job requires all 48 named CTests, verifies the staged module and notices, and tests the archived module in isolated OBS. The job produces module-only test artifacts with corresponding source; the standalone Character Workshop is built but is not included in those CI artifacts. These are test packages, not published releases. The [historical native Linux workflow at fd1d6e3](https://github.com/myrqyry/beatprint/actions/runs/49472128373) passed; consult the current workflow for newer hosted results.
 
 ### Linux installation
 
@@ -281,6 +291,7 @@ setup wizard and parent-owned capture and history remain unchanged.
 | Five-minute peak KPS history | Rolling KPS maxima in 300 one-second slots, including the current partial second |
 | Practice statistics | Session and observed attempt counts, rolling 1s and 3s peaks, lane-switch rate, per-map in-memory records |
 | Relative encoder motion | Independent left/right channel status, signed net counts, absolute travel and recent packet-rate estimates |
+| Chart clock / calibrated input estimate | Optional conditional rate, beat-grid and covered chart-relative input grouping; physical metrics remain separate |
 
 The four telemetry-detail panels require the parent to enable a telemetry
 feature. Counts retain provider terminology (judgment meaning varies by
@@ -315,7 +326,8 @@ stream gap 50–1000 ms and minimum run 3–16 groups.
 Named profiles use three minimum groups. Changing a profile
 recalculates retained history without resetting the input model.
 All nine panels share one immutable summary per parent publication.
-The legacy tap timeline and hold timeline settings are independent.
+The manual tap timeline and hold timeline settings are independent.
+Enable the optional [chart clock estimate](docs/CLOCK-CALIBRATION.md) for a separately labeled chart-relative view.
 Rhythm consistency plots positive group-anchor intervals up to the
 configured stream gap: eight 50 ms bins from 0 through 399 ms and
 an overflow bin at 400 ms or more. Bars are relative to the largest
@@ -463,7 +475,7 @@ Alternatively choose **Independent inputs** and configure its own
 bindings, game preset, controller identity or index, layout and optional local artwork
 accent provider. The keyboard, drum-pad, arcade and guitar-deck styles
 use the same logical layout. Taiko and guitar/arcade presets select
-matching deck treatments automatically. Drum pads now animate held sticks
+matching deck treatments automatically. Drum pads animate held sticks
 with a short press-triggered strike and recovery; arcade buttons use
 a fingertip contact gesture. Guitar decks recognize the preset's
 GREEN, RED, YELLOW, BLUE and ORANGE fret labels as left-hand targets
@@ -473,7 +485,7 @@ assignment. These are visual roles, not a controller protocol or
 chart integration. Individual-finger animation or pointer aiming
 takes precedence over these deck-specific gestures. A held input
 does not continuously retrigger a strike or strum.
-The canonical nine-control Clone Hero layout now has a horizontal
+The canonical nine-control Clone Hero layout has a horizontal
 guitar silhouette with a neck, five fret buttons, strings, bridge,
 two directional strum buttons and STAR/WHAMMY controls. It is
 selected only for the exact preset label order and grid, with
@@ -1192,7 +1204,7 @@ not the video or graphics thread. Hiding or reconfiguring a source
 clears that consumer's telemetry without interrupting other consumers.
 The final unsubscribe cancels the session and clears its snapshot;
 in-flight operations can finish but cannot publish retired data.
-Consecutive unsuccessful acquisition cycles now retry after 1, 2,
+Consecutive unsuccessful acquisition cycles retry after 1, 2,
 4, then at most 8 seconds; valid observations reset the backoff.
 Cancellation interrupts the retry wait. A valid observation does not
 imply that osu! is currently playing. Current-route artwork requests
@@ -1374,7 +1386,7 @@ requesting redraws; final expiry clears the previous frame. No extra
 simulation threads, external assets or blur buffers are needed.
 Actual gameplay rendering cost has not been benchmarked.
 
-The specialized game presets now choose curated combinations: Taiko
+The specialized game presets choose curated combinations: Taiko
 punch/sparks, Catch bounce/ribbon, USC lane pulse/ribbon, Clone Hero
 pop/ribbon, Muse Dash bounce/particles, Quaver punch/segmented,
 FNF bounce/ghost, Rhythm Doctor edge pulse/wave, DJMAX lane
@@ -1405,6 +1417,8 @@ Reference BPM 0 disables the beat grid and shows second markers instead.
 The history is limited to 12 seconds or 2048 events, whichever is reached
 first. Timeline animation is refreshed up to approximately 30 FPS while
 history is visible or the reference grid is enabled.
+
+For provider-aware rhythm-grid estimates (opt-in), see [Chart clock and calibrated input estimates](docs/CLOCK-CALIBRATION.md). The physical input timeline and manual reference remain available.
 
 ### Gamepad and joystick inputs
 
@@ -1565,7 +1579,7 @@ This gives the worker a head start without waiting for it. Set
 `JKPS_ASYNC_RENDER_DISPATCH=1` at launch to compare the older
 render-only submission schedule; it does not enable async by itself.
 
-Both async modes now adapt animation-only submission spacing between
+Both async modes adapt animation-only submission spacing between
 16 and 50 ms using a smoothed estimate of raster cost. Input edges,
 capture status, linked activity and telemetry/art updates bypass this
 throttle. Each request carries a monotonic submission timestamp and
@@ -1576,6 +1590,13 @@ for a one-second cooldown, then permits async submissions again.
 Settings/reset/visibility invalidation clears the pacing history.
 These are conservative initial policy thresholds, not a guarantee
 of physical latency or deadline completion under OS stalls.
+
+Optional experimental `JKPS_DEADLINE_RASTER=1` additionally estimates
+render cadence and worker completion lead time from local timestamps.
+It avoids animation-only replacements while a frame is already pending
+and repeated submission for a predicted consumer slot. Urgent input
+bypasses it; unstable/idle observations return to ordinary pacing. It
+does not enable async by itself or change synchronous defaults.
 
 With `JKPS_RENDER_PROFILE=1`, `frame_age` measures request submission
 to the start of the consuming render callback (milliseconds resolved,

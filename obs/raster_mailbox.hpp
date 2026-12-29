@@ -79,6 +79,7 @@ template<class Job,class Painter> class RasterMailbox {
           if(completed)++profile->totals.completed_replaced;
         }
         if(completed)keep_pixels(std::move(*completed));
+        frame.ready_at=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
         completed=std::move(frame);
       }
   }

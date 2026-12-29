@@ -4,6 +4,7 @@
 #include <span>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <bit>
 #include <deque>
 #include <vector>
@@ -22,10 +23,10 @@ struct TimingMoments {
 };
 struct AnalyticsPolicy {
   int window_ms=12000,chord_ms=20,burst_ms=250,cadence_ms=1000,stream_gap_ms=250,stream_min=3;
-  AnalyticsPolicy normalized()const{
+  AnalyticsPolicy normalized(bool chart=false)const{
     return {std::clamp(window_ms,2000,12000),std::clamp(chord_ms,1,80),
-      std::clamp(burst_ms,50,1000),std::clamp(cadence_ms,100,2000),
-      std::clamp(stream_gap_ms,50,1000),std::clamp(stream_min,3,16)};
+      std::clamp(burst_ms,chart?1:50,1000),std::clamp(cadence_ms,chart?1:100,2000),
+      std::clamp(stream_gap_ms,chart?1:50,1000),std::clamp(stream_min,3,16)};
   }
   bool operator==(const AnalyticsPolicy&)const=default;
 };
@@ -81,10 +82,10 @@ struct RhythmHistory {
   }
   // Existing chronological history, no second event stream. Groups
   // have a configurable fixed anchor and at most one press per lane.
-  RhythmAnalytics analytics(int64_t now,size_t lane_count,AnalyticsPolicy policy={})const{
-    policy=policy.normalized();
+  RhythmAnalytics analytics(int64_t now,size_t lane_count,AnalyticsPolicy policy={},int64_t since=std::numeric_limits<int64_t>::min(),bool chart=false)const{
+    policy=policy.normalized(chart);
     RhythmAnalytics out;
-    const auto cutoff=now-policy.window_ms;
+    const auto cutoff=std::max(since,now-policy.window_ms);
     out.truncated=last_evicted>=0&&last_evicted>cutoff&&last_evicted<=now;
     lane_count=std::min(lane_count,out.lanes.size());
     auto left=hits.begin();

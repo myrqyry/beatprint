@@ -910,6 +910,45 @@ void tosu_ws_fixture(){
   std::cout<<"Native tosu WebSocket -> linked HUD, break reaction, HTTP fallback PASS\n";
 }
 
+void chart_clock_fixture(){
+  auto* port=std::getenv("JKPS_SC_TEST_PORT");check(port,"SC clock fixture port");
+  auto* d=obs_data_create();
+  obs_data_set_bool(d,"chart_clock",true);obs_data_set_int(d,"chart_age_ms",15);
+  obs_data_set_bool(d,"rhythm",true);obs_data_set_int(d,"subdivision",4);
+  obs_data_set_bool(d,"show_keys",false);obs_data_set_bool(d,"stats",false);
+  obs_data_set_int(d,"graph_color",0xff00ff00);
+  obs_data_set_string(d,"keys","z:Z,x:X");
+  obs_data_set_string(d,"telemetry_provider","sc");obs_data_set_int(d,"sc_port",std::stoi(port));
+  auto* parent=obs_source_create("jkps.key-overlay","Chart clock fixture",d,nullptr);
+  obs_data_release(d);check(parent,"chart parent");
+  d=obs_data_create();obs_data_set_string(d,"hud_link",obs_source_get_uuid(parent));
+  obs_data_set_string(d,"hud_panel","chart-timing");
+  auto* hud=obs_source_create("jkps.linked-hud","Chart timing fixture",d,nullptr);
+  obs_data_release(d);check(hud,"chart HUD");
+  obs_source_inc_showing(parent);obs_source_inc_showing(hud);
+  auto has_grid=[](const Frame& f){
+    if(f.h<68)return false;
+    int green=0;
+    for(int y=39;y<65;++y)for(int x=50;x<int(f.w)-8;++x){
+      auto p=f.pixel(x,y);
+      if(p[1]>p[0]+15&&p[1]>p[2]+15&&p[3]>10)++green;
+    }
+    return green>20;
+  };
+  auto wait=[&](auto condition,const char* label){
+    for(int i=0;i<200;++i){if(condition())return;std::this_thread::sleep_for(30ms);}
+    check(false,label);
+  };
+  wait([&]{return frame(hud).h==180;},"native chart HUD geometry");
+  wait([&]{return has_grid(frame(parent));},"bounded chart ticks painted through actual SC transport");
+  const auto active=frame(hud);
+  wait([&]{return !has_grid(frame(parent));},"break clears native chart ticks");
+  check(frame(hud).pixels!=active.pixels,"chart HUD reflects break/holdover");
+  obs_source_dec_showing(hud);obs_source_release(hud);
+  obs_source_dec_showing(parent);obs_source_release(parent);obs_wait_for_destroy_queue();
+  std::cout<<"Native SC clock, linked HUD, timeline projection and break clearing PASS\n";
+}
+
 void appbridge_fixture(){
   char tmp[]="/tmp/jkps-native-obs-XXXXXX";check(mkdtemp(tmp)!=nullptr,"isolated native runtime");
   struct Cleanup {std::filesystem::path path;~Cleanup(){std::error_code e;std::filesystem::remove_all(path,e);}} cleanup{tmp};
@@ -1081,7 +1120,7 @@ void scaling_benchmark(const std::string& mode){
 }
 int main(int argc,char** argv){
   try{
-    check(argc==3||(argc==4&&(std::string_view(argv[3]).starts_with("--bench-")||std::string(argv[3])=="--profile"||std::string(argv[3])=="--async-companion"||std::string(argv[3])=="--async-overlay"||std::string(argv[3])=="--profile-async-overlay"||std::string(argv[3])=="--shared-capture"||std::string(argv[3])=="--linked-hud"||std::string(argv[3])=="--tosu-ws"||std::string(argv[3])=="--appbridge"||std::string(argv[3])=="--probe-relative")),"module and data paths");
+    check(argc==3||(argc==4&&(std::string_view(argv[3]).starts_with("--bench-")||std::string(argv[3])=="--profile"||std::string(argv[3])=="--async-companion"||std::string(argv[3])=="--async-overlay"||std::string(argv[3])=="--profile-async-overlay"||std::string(argv[3])=="--shared-capture"||std::string(argv[3])=="--linked-hud"||std::string(argv[3])=="--tosu-ws"||std::string(argv[3])=="--appbridge"||std::string(argv[3])=="--chart-clock"||std::string(argv[3])=="--probe-relative")),"module and data paths");
     XInitThreads();obs_set_nix_platform(OBS_NIX_PLATFORM_X11_EGL);
     check(obs_startup("en-US",nullptr,nullptr),"obs startup");
     obs_video_info v{};
@@ -1095,6 +1134,7 @@ int main(int argc,char** argv){
       const std::string mode=argv[3];WorkerLog log;
       if(mode=="--tosu-ws"){tosu_ws_fixture();obs_shutdown();return 0;}
       if(mode=="--appbridge"){appbridge_fixture();obs_shutdown();return 0;}
+      if(mode=="--chart-clock"){chart_clock_fixture();obs_shutdown();return 0;}
       if(mode=="--probe-relative"){relative_encoder_fixture();obs_shutdown();return 0;}
       if(mode.starts_with("--bench-")){
         if(mode=="--bench-companion-idle"){companion_idle_benchmark();obs_shutdown();return 0;}
